@@ -5,6 +5,8 @@ import NIOCore
 /// the SSH direct-tcpip channel and the two sides are glued together.
 final class SOCKS5Handler: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = ByteBuffer
+    /// Bytes received before the tunnel was ready are passed on to the glue handler.
+    typealias InboundOut = ByteBuffer
     typealias OutboundOut = ByteBuffer
 
     /// Opens a channel to host:port through SSH, adding `glue` to its pipeline.
