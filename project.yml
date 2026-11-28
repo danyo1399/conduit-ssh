@@ -55,6 +55,9 @@ targets:
         # Uploading files chosen in open panels / dropped from Finder, saving downloads.
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.downloads.read-write: true
+        # Security-scoped bookmarks, so a saved transfer queue can reach the same
+        # files and folders after the app restarts.
+        com.apple.security.files.bookmarks.app-scope: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.conduit

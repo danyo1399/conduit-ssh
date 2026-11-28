@@ -36,6 +36,12 @@ final class TransferEngine {
     }
 
     static func run(_ transfer: Transfer, queue: TransferQueue) async {
+        // Sandbox access to the chosen file/folder for the whole run. After a relaunch
+        // only the URL resolved from the security-scoped bookmark grants it.
+        let scope = transfer.accessScopeURL
+        let accessing = scope?.startAccessingSecurityScopedResource() ?? false
+        defer { if accessing { scope?.stopAccessingSecurityScopedResource() } }
+
         do {
             guard let session = transfer.session, session.state == .connected else {
                 throw SessionError("Not connected.")
@@ -126,9 +132,6 @@ final class TransferEngine {
 
     private func planUpload() throws -> [PlanItem] {
         let root = transfer.localURL
-        let accessing = root.startAccessingSecurityScopedResource()
-        defer { if accessing { root.stopAccessingSecurityScopedResource() } }
-
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         func item(_ url: URL, relative: String) throws -> PlanItem? {
             // Linked files are uploaded as files; linked folders inside the tree are skipped to avoid loops.
@@ -269,8 +272,6 @@ final class TransferEngine {
                 }
             }
         case .download:
-            let accessing = transfer.localURL.deletingLastPathComponent().startAccessingSecurityScopedResource()
-            defer { if accessing { transfer.localURL.deletingLastPathComponent().stopAccessingSecurityScopedResource() } }
             try FileManager.default.createDirectory(at: item.localURL, withIntermediateDirectories: true)
         }
     }
@@ -357,10 +358,6 @@ final class TransferEngine {
     }
 
     private func upload(_ item: PlanItem, to remotePath: String, from startOffset: UInt64) async throws {
-        let root = transfer.localURL
-        let accessing = root.startAccessingSecurityScopedResource()
-        defer { if accessing { root.stopAccessingSecurityScopedResource() } }
-
         let handle = try FileHandle(forReadingFrom: item.localURL)
         defer { try? handle.close() }
         if startOffset > 0 {
@@ -417,10 +414,6 @@ final class TransferEngine {
     // MARK: Download
 
     private func downloadFile(_ item: PlanItem) async throws {
-        let folder = transfer.localURL.deletingLastPathComponent()
-        let accessing = folder.startAccessingSecurityScopedResource()
-        defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
-
         let fileManager = FileManager.default
         var destination = item.localURL
         var isDirectory: ObjCBool = false

@@ -55,6 +55,10 @@ struct ContentView: View {
                 transfers.answer(request, action: action, applyToAll: applyToAll)
             }
         }
+        .onAppear {
+            // Lets transfers restored from the last run find their connection.
+            transfers.attach(sessions: sessions, store: store)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .newConnectionRequested)) { _ in
             editorTarget = .new
         }

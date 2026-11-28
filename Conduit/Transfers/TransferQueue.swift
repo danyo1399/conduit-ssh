@@ -48,9 +48,55 @@ final class TransferQueue: ObservableObject {
         }
     }
 
+    private weak var sessionManager: SessionManager?
+    private weak var store: ConnectionStore?
+    private let fileName = "transfers.json"
+    private var saveScheduled = false
+
     private init() {
         let saved = UserDefaults.standard.integer(forKey: Keys.maxConcurrent)
         maxConcurrent = saved > 0 ? min(saved, 10) : 3
+
+        // Restore the queue from the last run (normal quit or crash).
+        let records = AppStorageLocation.load([Transfer.Record].self, from: fileName) ?? []
+        transfers = records.map(Transfer.init(record:))
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                TransferQueue.shared.saveNow()
+            }
+        }
+    }
+
+    /// Connects the queue to the app's sessions and saved connections. Restored
+    /// transfers start once their connection is open.
+    func attach(sessions: SessionManager, store: ConnectionStore) {
+        self.sessionManager = sessions
+        self.store = store
+        schedule()
+    }
+
+    func session(for connectionID: UUID) -> SSHSession? {
+        sessionManager?.existingSession(for: connectionID)
+    }
+
+    // MARK: Saving
+
+    /// Saves soon, batching bursts of changes. The file is written atomically, so a
+    /// crash leaves either the old or the new version.
+    func scheduleSave() {
+        guard !saveScheduled else { return }
+        saveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.saveNow()
+        }
+    }
+
+    func saveNow() {
+        saveScheduled = false
+        AppStorageLocation.save(transfers.map(\.record), to: fileName)
     }
 
     // MARK: Adding
@@ -68,6 +114,7 @@ final class TransferQueue: ObservableObject {
             transfers.append(transfer)
         }
         schedule()
+        scheduleSave()
     }
 
     func enqueueDownloads(_ files: [RemoteFile], to localDirectory: URL, session: SSHSession) {
@@ -82,6 +129,7 @@ final class TransferQueue: ObservableObject {
             transfers.append(transfer)
         }
         schedule()
+        scheduleSave()
     }
 
     // MARK: Counts
@@ -105,11 +153,12 @@ final class TransferQueue: ObservableObject {
     func schedule() {
         var free = maxConcurrent - transfers.filter { $0.state.isActive }.count
         for transfer in transfers where free > 0 && transfer.state == .queued {
-            guard let session = transfer.session else {
-                transfer.state = .failed("The connection was removed.")
+            if let store, store.connection(id: transfer.connectionID) == nil {
+                transfer.state = .failed("The connection \"\(transfer.connectionName)\" was deleted.")
                 continue
             }
-            guard session.state == .connected else { continue }
+            // Not open yet (e.g. right after launch): wait until the user connects.
+            guard let session = transfer.session, session.state == .connected else { continue }
             free -= 1
             start(transfer)
         }
@@ -165,26 +214,31 @@ final class TransferQueue: ObservableObject {
         guard !transfer.state.isActive else { return }
         transfers.removeAll { $0.id == transfer.id }
         updateDockBadge()
+        scheduleSave()
     }
 
     func clearFinished() {
         transfers.removeAll { $0.state == .completed }
         updateDockBadge()
+        scheduleSave()
     }
 
     func clearAllFinished() {
         transfers.removeAll { $0.state.isFinished }
         updateDockBadge()
+        scheduleSave()
     }
 
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {
         transfers.move(fromOffsets: source, toOffset: destination)
+        scheduleSave()
     }
 
     func moveToTop(_ transfer: Transfer) {
         guard let index = transfers.firstIndex(where: { $0.id == transfer.id }) else { return }
         let item = transfers.remove(at: index)
         transfers.insert(item, at: 0)
+        scheduleSave()
     }
 
     /// Called when a connection drops or is closed. Running transfers stop; queued
@@ -288,6 +342,7 @@ final class TransferQueue: ObservableObject {
     func transferStateDidChange() {
         objectWillChange.send()
         updateDockBadge()
+        scheduleSave()
     }
 
     // MARK: Dock

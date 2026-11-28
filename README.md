@@ -25,6 +25,7 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - **resume** for interrupted downloads (from the `.download` partial file) and uploads (writing from the size already on the server)
   - a "file already exists" dialog offering Overwrite, Resume, Rename (keep both) or Skip, with an option to apply the same answer to the rest of that transfer. A default for uploads and downloads can be set in Settings → Transfers
   - transfers queued while a connection is down start when it reconnects. If a connection drops, its running transfers fail and can be retried after reconnecting
+  - the queue is saved to disk on every change and when the app quits, so it survives a quit or a crash. On the next launch, transfers that were running or queued come back as *Interrupted* and resume automatically once you connect to their server. Finished ones stay in the list as history until cleared. Files you picked are reopened through security-scoped bookmarks
   - the Dock icon and the toolbar show how many transfers are active, and the toolbar turns red when some failed
 - **Host key verification**: trust on first use, with a fingerprint prompt and a loud warning if a key changes. Manage trusted hosts in Settings → Known Hosts.
 
@@ -82,7 +83,7 @@ SSH is implemented in pure Swift on [Citadel](https://github.com/orlandos-nl/Cit
 
 The app is sandboxed, so its data lives in its container:
 
-- `~/Library/Containers/com.example.conduit/Data/Library/Application Support/Conduit/`: `connections.json`, `keys.json` (metadata and public keys only) and `known_hosts.json`
+- `~/Library/Containers/com.example.conduit/Data/Library/Application Support/Conduit/`: `connections.json`, `keys.json` (metadata and public keys only), `known_hosts.json` and `transfers.json` (the transfer queue)
 - Keychain: items with service `com.example.conduit`
 
 Because of the sandbox, the app cannot read `~/.ssh/config`, `~/.ssh/known_hosts` or your keys on its own. Import keys through the Import dialog (press ⇧⌘. in the file dialog to show `~/.ssh`).
@@ -97,7 +98,7 @@ These come from the SSH library and are worth knowing before you rely on the app
 - No ssh-agent, `~/.ssh/config` import or X11 forwarding yet. Jump hosts must be saved connections; one-off `user@host` jump specs aren't supported.
 - Remote forwards need an explicit port (not 0), and the server must allow them (`AllowTcpForwarding`, and `GatewayPorts` for non-loopback binds).
 - Files cannot be dragged out of the browser into Finder; use Download.
-- Transfers are not saved between app launches. An interrupted download leaves a `<name>.download` file next to its destination, which Retry continues from.
+- An interrupted download leaves a `<name>.download` file next to its destination; Retry (or a restored queue) continues from it. If you never retry, delete it by hand.
 - Resume trusts that the existing file is an earlier copy of the same file; it does not compare contents.
 
 ## Ideas for next steps

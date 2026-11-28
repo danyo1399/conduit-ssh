@@ -97,14 +97,14 @@ final class Transfer: ObservableObject, Identifiable {
     }
 
     /// An item inside a folder transfer that could not be transferred.
-    struct FailedItem: Identifiable, Hashable {
+    struct FailedItem: Identifiable, Hashable, Codable {
         var id: String { relativePath }
         /// Path relative to the transfer's root, e.g. "photos/2024/img.jpg". The root itself is "".
         let relativePath: String
         let message: String
     }
 
-    let id = UUID()
+    let id: UUID
     let direction: Direction
     /// Local file or folder (source for uploads, destination for downloads).
     let localURL: URL
@@ -113,12 +113,27 @@ final class Transfer: ObservableObject, Identifiable {
     let isDirectory: Bool
     let connectionID: UUID
     let connectionName: String
-    weak var session: SSHSession?
+
+    /// The URL the sandbox granted access to: the source for uploads, the destination
+    /// folder for downloads. Restored from `bookmark` after a relaunch.
+    private(set) var accessScopeURL: URL?
+    /// Security-scoped bookmark for `accessScopeURL`, so the transfer can still reach
+    /// the file after the app restarts.
+    private(set) var bookmark: Data?
+    /// Set when a running or queued transfer was restored after the app quit or crashed.
+    @Published var wasInterrupted = false
+    /// Set when the bookmark could not be resolved after a relaunch.
+    private(set) var accessError: String?
+
+    /// The live session for this transfer's connection, if it is open.
+    var session: SSHSession? {
+        TransferQueue.shared.session(for: connectionID)
+    }
 
     @Published var state: State = .queued {
         didSet {
             // Lets list filters and badges that depend on state update.
-            if oldValue != state { TransferQueue.shared.transferStateDidChange() }
+            if oldValue != state && !restoring { TransferQueue.shared.transferStateDidChange() }
         }
     }
     @Published var bytesTotal: Int64 = 0
@@ -135,6 +150,7 @@ final class Transfer: ObservableObject, Identifiable {
     /// When retrying a folder that completed with errors, only these items are redone.
     var retryOnly: Set<String>?
     var task: Task<Void, Never>?
+    fileprivate var restoring = false
 
     // Speed is measured over the bytes actually sent in the current run.
     private var runStartedAt = Date()
@@ -148,13 +164,46 @@ final class Transfer: ObservableObject, Identifiable {
         isDirectory: Bool,
         session: SSHSession
     ) {
+        self.id = UUID()
         self.direction = direction
         self.localURL = localURL
         self.remotePath = remotePath
         self.isDirectory = isDirectory
-        self.session = session
         self.connectionID = session.id
         self.connectionName = session.connection.displayName
+
+        // While the user's choice (open panel, drop) is fresh we have access; keep a
+        // bookmark so the transfer can be resumed after a relaunch.
+        let scope = direction == .upload ? localURL : localURL.deletingLastPathComponent()
+        self.accessScopeURL = scope
+        self.bookmark = try? scope.bookmarkData(
+            options: [.withSecurityScope],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+    }
+
+    /// Used when restoring a saved transfer.
+    fileprivate init(
+        id: UUID,
+        direction: Direction,
+        localURL: URL,
+        remotePath: String,
+        isDirectory: Bool,
+        connectionID: UUID,
+        connectionName: String,
+        accessScopeURL: URL?,
+        bookmark: Data?
+    ) {
+        self.id = id
+        self.direction = direction
+        self.localURL = localURL
+        self.remotePath = remotePath
+        self.isDirectory = isDirectory
+        self.connectionID = connectionID
+        self.connectionName = connectionName
+        self.accessScopeURL = accessScopeURL
+        self.bookmark = bookmark
     }
 
     var name: String {
@@ -184,6 +233,7 @@ final class Transfer: ObservableObject, Identifiable {
     /// Called by the queue each time the transfer (re)starts.
     func beginRun() {
         attempt += 1
+        wasInterrupted = false
         state = .preparing
         bytesTotal = 0
         bytesDone = 0
@@ -218,5 +268,154 @@ final class Transfer: ObservableObject, Identifiable {
         }
         state = .queued
         currentItem = ""
+    }
+}
+
+// MARK: - Saving and restoring
+
+extension Transfer {
+    /// What is written to transfers.json.
+    struct Record: Codable {
+        enum SavedState: String, Codable {
+            case queued, interrupted, completed, completedWithErrors, cancelled, failed
+        }
+
+        var id: UUID
+        var upload: Bool
+        var localPath: String
+        var remotePath: String
+        var isDirectory: Bool
+        var connectionID: UUID
+        var connectionName: String
+        var bookmark: Data?
+        var state: SavedState
+        var message: String?
+        var bytesTotal: Int64
+        var bytesDone: Int64
+        var filesTotal: Int
+        var filesDone: Int
+        var filesSkipped: Int
+        var failedItems: [FailedItem]
+        var conflictDecision: ConflictAction?
+        var retryOnly: [String]?
+    }
+
+    var record: Record {
+        let saved: Record.SavedState
+        var message: String?
+        switch state {
+        case .queued: saved = .queued
+        case .preparing, .running, .waitingForDecision: saved = .interrupted
+        case .completed: saved = .completed
+        case .completedWithErrors: saved = .completedWithErrors
+        case .cancelled: saved = .cancelled
+        case .failed(let text):
+            saved = .failed
+            message = text
+        }
+        return Record(
+            id: id,
+            upload: direction == .upload,
+            localPath: localURL.path,
+            remotePath: remotePath,
+            isDirectory: isDirectory,
+            connectionID: connectionID,
+            connectionName: connectionName,
+            bookmark: bookmark,
+            state: wasInterrupted && saved == .queued ? .interrupted : saved,
+            message: message,
+            bytesTotal: bytesTotal,
+            bytesDone: bytesDone,
+            filesTotal: filesTotal,
+            filesDone: filesDone,
+            filesSkipped: filesSkipped,
+            failedItems: failedItems,
+            conflictDecision: conflictDecision,
+            retryOnly: retryOnly.map { Array($0) }
+        )
+    }
+
+    /// Restores a saved transfer. Transfers that were running or waiting when the app
+    /// stopped come back queued, set to resume, and start when their connection is up.
+    convenience init(record: Record) {
+        var accessScope: URL?
+        var bookmark = record.bookmark
+        var accessError: String?
+        let savedLocal = URL(fileURLWithPath: record.localPath)
+
+        if let data = record.bookmark {
+            var stale = false
+            do {
+                let resolved = try URL(
+                    resolvingBookmarkData: data,
+                    options: [.withSecurityScope],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &stale
+                )
+                accessScope = resolved
+                if stale, resolved.startAccessingSecurityScopedResource() {
+                    bookmark = try? resolved.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+                    resolved.stopAccessingSecurityScopedResource()
+                }
+            } catch {
+                accessError = "Lost access to \(record.upload ? savedLocal.path : savedLocal.deletingLastPathComponent().path). Start the transfer again from the file browser."
+            }
+        }
+
+        // The file or folder may have been moved; follow the bookmark.
+        let localURL: URL
+        if let accessScope {
+            localURL = record.upload ? accessScope : accessScope.appendingPathComponent(savedLocal.lastPathComponent)
+        } else {
+            localURL = savedLocal
+        }
+
+        self.init(
+            id: record.id,
+            direction: record.upload ? .upload : .download,
+            localURL: localURL,
+            remotePath: record.remotePath,
+            isDirectory: record.isDirectory,
+            connectionID: record.connectionID,
+            connectionName: record.connectionName,
+            accessScopeURL: accessScope,
+            bookmark: bookmark
+        )
+        self.accessError = accessError
+        bytesTotal = record.bytesTotal
+        bytesDone = record.bytesDone
+        filesTotal = record.filesTotal
+        filesDone = record.filesDone
+        filesSkipped = record.filesSkipped
+        failedItems = record.failedItems
+        conflictDecision = record.conflictDecision
+        retryOnly = record.retryOnly.map(Set.init)
+
+        switch record.state {
+        case .queued, .interrupted:
+            if let accessError {
+                setRestoredState(.failed(accessError))
+            } else {
+                if record.state == .interrupted {
+                    wasInterrupted = true
+                    // Continue from what is already on disk / on the server.
+                    if conflictDecision == nil || conflictDecision == .rename {
+                        conflictDecision = .resume
+                    }
+                }
+                setRestoredState(.queued)
+            }
+        case .completed: setRestoredState(.completed)
+        case .completedWithErrors: setRestoredState(.completedWithErrors)
+        case .cancelled: setRestoredState(.cancelled)
+        case .failed: setRestoredState(.failed(record.message ?? "Failed."))
+        }
+    }
+
+    private func setRestoredState(_ restored: State) {
+        // Assigning during restore must not call back into the queue that is loading us.
+        restoring = true
+        state = restored
+        restoring = false
     }
 }

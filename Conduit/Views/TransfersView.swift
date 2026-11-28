@@ -260,7 +260,8 @@ private struct TransferRow: View {
     private var statusIcon: some View {
         switch transfer.state {
         case .queued:
-            Image(systemName: "clock").foregroundStyle(.secondary)
+            Image(systemName: transfer.wasInterrupted ? "pause.circle" : "clock")
+                .foregroundStyle(transfer.wasInterrupted ? Color.orange : Color.secondary)
         case .preparing, .running:
             Image(systemName: transfer.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
                 .foregroundStyle(Color.accentColor)
@@ -387,10 +388,11 @@ private struct TransferRow: View {
             : "to \(transfer.localURL.deletingLastPathComponent().path)"
         switch transfer.state {
         case .queued:
+            let prefix = transfer.wasInterrupted ? "Interrupted when Conduit quit" : "Queued"
             if transfer.session?.state != .connected {
-                return "Queued · waiting for \(transfer.connectionName) to connect"
+                return "\(prefix) · resumes when \(transfer.connectionName) connects"
             }
-            return "Queued · \(route)"
+            return transfer.wasInterrupted ? "\(prefix) · resuming soon" : "Queued · \(route)"
         case .preparing:
             return "Preparing… \(transfer.currentItem)"
         case .running:
