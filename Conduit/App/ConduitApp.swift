@@ -1,12 +1,12 @@
 import SwiftUI
 
 @main
-struct OpenSSHApp: App {
+struct ConduitApp: App {
     @StateObject private var store = ConnectionStore()
     @StateObject private var sessions = SessionManager()
 
     var body: some Scene {
-        Window("OpenSSH", id: "main") {
+        Window("Conduit", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(sessions)
@@ -25,7 +25,7 @@ struct OpenSSHApp: App {
 }
 
 extension Notification.Name {
-    static let newConnectionRequested = Notification.Name("OpenSSHNewConnectionRequested")
+    static let newConnectionRequested = Notification.Name("ConduitNewConnectionRequested")
 }
 
 struct AppCommands: Commands {
