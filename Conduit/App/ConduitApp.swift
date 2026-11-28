@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ConduitApp: App {
+    @NSApplicationDelegateAdaptor(ConduitAppDelegate.self) private var appDelegate
     @StateObject private var store = ConnectionStore()
     @StateObject private var sessions = SessionManager()
     @StateObject private var transfers = TransferQueue.shared

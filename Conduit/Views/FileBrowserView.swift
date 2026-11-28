@@ -182,6 +182,9 @@ struct FileBrowserView: View {
         if let file = single, file.isDirectory || file.kind == .symlink {
             items.append(.action("Open", { Task { await model.open(file) } }))
         }
+        if let file = single, file.kind == .file || file.kind == .symlink {
+            items.append(.action("Edit", { model.edit(file) }))
+        }
         items.append(.action("Download…", { download(targets) }))
         if let file = single, file.isDirectory {
             items.append(.action("Upload Into Folder…", { chooseUpload(into: file.path) }))

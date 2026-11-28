@@ -18,6 +18,7 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - drop files from Finder onto a folder row to upload into that folder
   - new folder or file, rename, delete (recursive), chmod editor, copy path
   - double-click a folder to open it, or a file to download it
+  - **edit remote files**: right-click a file and choose Edit. It downloads into a text editor window (monospaced, undo, find and replace, line wrap, no smart quotes). Save (⌘S) uploads it back in place, keeping the file's owner and permissions. If the file changed on the server since you opened it, you are asked whether to overwrite it or reload. Closing a window or quitting with unsaved changes asks first. Text files up to 10 MB in UTF-8 or Latin-1; binary files are refused
 - **Transfer queue**, like Cyberduck's:
   - one queue for every connection, in a Transfers window (⌥⌘T) and in a panel under each connection's file browser
   - runs up to N transfers at a time (1–10, default 3); the rest wait as *Queued* and can be dragged to reorder or moved to the top
@@ -104,6 +105,10 @@ Conduit/
     TransferQueue.swift     App-wide queue: concurrency limit, retry, reorder, conflict questions
     TransferEngine.swift    Plans and runs a transfer: per-file errors, resume, pipelined SFTP I/O
     DragOutDownloads.swift  Rows dragged to Finder: file promises -> queued downloads into the drop folder
+  Editor/
+    RemoteEditorModel.swift  Downloads a file for editing and uploads it on save, with change detection
+    RemoteEditorWindow.swift Editor windows: one per file, unsaved-changes prompts on close and quit
+    RemoteEditorView.swift   The editor UI and its plain-text NSTextView
   Views/                    SwiftUI views (the file list is an NSTableView: RemoteFileTable.swift)
 ```
 
