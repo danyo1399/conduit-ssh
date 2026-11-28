@@ -84,7 +84,7 @@ With only the certificate secrets set, the app is signed but not notarized.
 ```
 project.yml                 XcodeGen spec: targets, packages, entitlements
 ConduitSSH/
-  App/ConduitSSHApp.swift      App entry, menu commands
+  App/ConduitSSHApp.swift   App entry, menu commands
   Models/                   SSHConnection, PortForward, SSHKeyItem, RemoteFile
   Storage/
     KeychainService.swift   Generic-password Keychain wrapper
