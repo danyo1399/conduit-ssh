@@ -1,4 +1,4 @@
-# Conduit
+# Conduit SSH
 
 A native macOS SSH client written in SwiftUI. It combines a terminal, port forwarding and an SFTP file browser, with secrets kept in the Keychain.
 
@@ -14,7 +14,7 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - browse with back, forward, up, breadcrumbs and a typed path; filter; show hidden files
   - upload by drag-and-drop from Finder or with the Upload button (files and whole folders)
   - download files and folders to any folder (Downloads by default)
-  - **drag to download**: drag one or more files and folders from the browser onto a folder in Finder (or the Desktop, or a Finder sidebar item) and they are added to the transfer queue, downloading into that folder. In the sandbox, the drop grants access to that folder; if it ever doesn't, Conduit asks you to confirm the folder in an open panel. Dragging into an app that wants the file right away (Mail, Messages) also works: the app gets the file when its download finishes
+  - **drag to download**: drag one or more files and folders from the browser onto a folder in Finder (or the Desktop, or a Finder sidebar item) and they are added to the transfer queue, downloading into that folder. In the sandbox, the drop grants access to that folder; if it ever doesn't, Conduit SSH asks you to confirm the folder in an open panel. Dragging into an app that wants the file right away (Mail, Messages) also works: the app gets the file when its download finishes
   - drop files from Finder onto a folder row to upload into that folder
   - new folder or file, rename, delete (recursive), chmod editor, copy path
   - double-click a folder to open it, or a file to download it
@@ -26,7 +26,7 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - **Retry** on any failed or cancelled transfer, plus **Retry Failed** for all of them. Retrying resumes: complete files are skipped and partial ones continue
   - a folder transfer keeps going when one file fails and ends as *Completed with N errors*, listing the failed files with reasons. Retry redoes only those
   - **pause and resume**: Pause any queued or running transfer (or Pause All / Resume All). Resume continues from where it stopped, also after the app restarts; paused transfers stay paused until you resume them
-  - **safe resume** for interrupted downloads and uploads. Downloads are written strictly in order to `<name>.download`, so the partial file is always a clean prefix. Uploads go to a hidden `.<name>.conduit-part` on the server and are renamed into place only when complete, so a half-uploaded file never appears under its real name. Resuming an upload rewrites the last 512 KB, the most that can be unconfirmed while chunks are in flight
+  - **safe resume** for interrupted downloads and uploads. Downloads are written strictly in order to `<name>.download`, so the partial file is always a clean prefix. Uploads go to a hidden `.<name>.conduit-ssh-part` on the server and are renamed into place only when complete, so a half-uploaded file never appears under its real name. Resuming an upload rewrites the last 512 KB, the most that can be unconfirmed while chunks are in flight
   - a "file already exists" dialog offering Overwrite, Resume, Rename (keep both) or Skip, with an option to apply the same answer to the rest of that transfer. A default for uploads and downloads can be set in Settings → Transfers
   - transfers queued while a connection is down start when it reconnects. If a connection drops, its running transfers fail and can be retried after reconnecting
   - the queue is saved to disk on every change and when the app quits, so it survives a quit or a crash. On the next launch, transfers that were running or queued come back as *Interrupted* and resume automatically once you connect to their server. Finished ones stay in the list as history until cleared. Files you picked are reopened through security-scoped bookmarks
@@ -46,10 +46,10 @@ xcodegen generate
 ```
 
 ```bash
-open Conduit.xcodeproj
+open ConduitSSH.xcodeproj
 ```
 
-Then build and run the **Conduit** scheme (⌘R). Xcode fetches the Swift packages on first open. The project signs with "Sign to Run Locally" (`-`). To distribute the app, set your team in the target's Signing settings.
+Then build and run the **ConduitSSH** scheme (⌘R). Xcode fetches the Swift packages on first open. The project signs with "Sign to Run Locally" (`-`). To distribute the app, set your team in the target's Signing settings.
 
 CI builds the app on every push (`.github/workflows/build.yml`).
 
@@ -65,7 +65,7 @@ git tag v1.2.0 origin/main
 git push origin v1.2.0
 ```
 
-The workflow checks that the tag's commit is on `main`, then builds a universal (Apple Silicon and Intel) Release build with version `1.2.0` and the commit count as the build number, and attaches `Conduit-1.2.0.dmg`, `Conduit-1.2.0.zip` and `SHA256SUMS.txt` to a release with generated notes. A tag with a suffix, such as `v1.2.0-beta.1`, becomes a pre-release. The `MARKETING_VERSION` in `project.yml` is only used for local builds.
+The workflow checks that the tag's commit is on `main`, then builds a universal (Apple Silicon and Intel) Release build with version `1.2.0` and the commit count as the build number, and attaches `ConduitSSH-1.2.0.dmg`, `ConduitSSH-1.2.0.zip` and `SHA256SUMS.txt` to a release with generated notes. A tag with a suffix, such as `v1.2.0-beta.1`, becomes a pre-release. The `MARKETING_VERSION` in `project.yml` is only used for local builds.
 
 Without signing secrets the app is ad-hoc signed and not notarized, so macOS blocks it on first launch: open it once, then allow it in System Settings → Privacy & Security. To sign with a Developer ID certificate and notarize, add these repository secrets:
 
@@ -83,8 +83,8 @@ With only the certificate secrets set, the app is signed but not notarized.
 
 ```
 project.yml                 XcodeGen spec: targets, packages, entitlements
-Conduit/
-  App/ConduitApp.swift      App entry, menu commands
+ConduitSSH/
+  App/ConduitSSHApp.swift      App entry, menu commands
   Models/                   SSHConnection, PortForward, SSHKeyItem, RemoteFile
   Storage/
     KeychainService.swift   Generic-password Keychain wrapper
@@ -118,8 +118,8 @@ SSH is implemented in pure Swift on [Citadel](https://github.com/orlandos-nl/Cit
 
 The app is sandboxed, so its data lives in its container:
 
-- `~/Library/Containers/com.example.conduit/Data/Library/Application Support/Conduit/`: `connections.json`, `keys.json` (metadata and public keys only), `known_hosts.json` and `transfers.json` (the transfer queue)
-- Keychain: items with service `com.example.conduit`
+- `~/Library/Containers/com.example.conduit-ssh/Data/Library/Application Support/ConduitSSH/`: `connections.json`, `keys.json` (metadata and public keys only), `known_hosts.json` and `transfers.json` (the transfer queue)
+- Keychain: items with service `com.example.conduit-ssh`
 
 Because of the sandbox, the app cannot read `~/.ssh/config`, `~/.ssh/known_hosts` or your keys on its own. Import keys through the Import dialog (press ⇧⌘. in the file dialog to show `~/.ssh`).
 
@@ -133,7 +133,7 @@ These come from the SSH library and are worth knowing before you rely on the app
 - No ssh-agent, `~/.ssh/config` import or X11 forwarding yet. Jump hosts must be saved connections; one-off `user@host` jump specs aren't supported.
 - Remote forwards need an explicit port (not 0), and the server must allow them (`AllowTcpForwarding`, and `GatewayPorts` for non-loopback binds).
 - Files cannot be dragged out of the browser into Finder; use Download.
-- An interrupted download leaves a `<name>.download` file next to its destination, and an interrupted upload leaves a hidden `.<name>.conduit-part` file on the server. Resume, Retry or a restored queue continues from them; if you never resume, delete them by hand.
+- An interrupted download leaves a `<name>.download` file next to its destination, and an interrupted upload leaves a hidden `.<name>.conduit-ssh-part` file on the server. Resume, Retry or a restored queue continues from them; if you never resume, delete them by hand.
 - Replacing an existing file on upload deletes the old file just before the new one is renamed into place (SFTP v3 rename cannot overwrite), so there is a brief moment where neither exists.
 - Resume trusts that the existing file is an earlier copy of the same file; it does not compare contents.
 

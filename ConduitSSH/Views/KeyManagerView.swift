@@ -257,7 +257,7 @@ private struct GenerateKeyView: View {
                         .keyboardShortcut(.defaultAction)
                 }
             } else {
-                TextField("Name / comment", text: $name, prompt: Text("e.g. conduit@macbook"))
+                TextField("Name / comment", text: $name, prompt: Text("e.g. conduit-ssh@macbook"))
                     .textFieldStyle(.roundedBorder)
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(.red).font(.callout)

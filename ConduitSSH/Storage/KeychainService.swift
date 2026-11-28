@@ -4,7 +4,7 @@ import Security
 /// Stores secrets (passwords, private keys, key passphrases) as generic password
 /// items in the user's login Keychain. Items are only readable by this app.
 enum KeychainService {
-    static let service = "com.example.conduit"
+    static let service = "com.example.conduit-ssh"
 
     enum Account {
         case password(connection: UUID)

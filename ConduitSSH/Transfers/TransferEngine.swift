@@ -329,7 +329,7 @@ final class TransferEngine {
     /// Hidden name an upload is written to before being renamed into place, so a
     /// half-uploaded file never looks complete.
     private static func partialName(for name: String) -> String {
-        ".\(name).conduit-part"
+        ".\(name).conduit-ssh-part"
     }
 
     private func uploadFile(_ item: PlanItem) async throws {

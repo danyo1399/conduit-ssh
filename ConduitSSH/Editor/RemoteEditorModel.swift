@@ -245,7 +245,7 @@ final class RemoteEditorModel: ObservableObject {
         if let text = String(data: data, encoding: .isoLatin1) {
             return (text, .isoLatin1)
         }
-        throw SessionError("\"\(name)\" is not in a text encoding Conduit can read.")
+        throw SessionError("\"\(name)\" is not in a text encoding Conduit SSH can read.")
     }
 
     nonisolated private static func label(for encoding: String.Encoding) -> String {

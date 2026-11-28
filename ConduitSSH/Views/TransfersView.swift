@@ -424,7 +424,7 @@ private struct TransferRow: View {
             : "to \(transfer.localURL.deletingLastPathComponent().path)"
         switch transfer.state {
         case .queued:
-            let prefix = transfer.wasInterrupted ? "Interrupted when Conduit quit" : "Queued"
+            let prefix = transfer.wasInterrupted ? "Interrupted when Conduit SSH quit" : "Queued"
             if transfer.session?.state != .connected {
                 return "\(prefix) · resumes when \(transfer.connectionName) connects"
             }

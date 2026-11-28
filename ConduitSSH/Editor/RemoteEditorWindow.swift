@@ -148,7 +148,7 @@ private final class EditorWindow: NSWindow {
 
 /// Asks before quitting while editors have unsaved changes.
 @MainActor
-final class ConduitAppDelegate: NSObject, NSApplicationDelegate {
+final class ConduitSSHAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let unsaved = RemoteEditorController.unsavedEditors
         guard !unsaved.isEmpty else { return .terminateNow }

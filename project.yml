@@ -1,6 +1,6 @@
-name: Conduit
+name: ConduitSSH
 options:
-  bundleIdPrefix: com.example.conduit
+  bundleIdPrefix: com.example.conduit-ssh
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -32,20 +32,20 @@ packages:
     from: 3.12.3
 
 targets:
-  Conduit:
+  ConduitSSH:
     type: application
     platform: macOS
     sources:
-      - path: Conduit
+      - path: ConduitSSH
     info:
-      path: Conduit/Info.plist
+      path: ConduitSSH/Info.plist
       properties:
-        CFBundleDisplayName: Conduit
+        CFBundleDisplayName: Conduit SSH
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
         LSMinimumSystemVersion: "15.0"
     entitlements:
-      path: Conduit/Conduit.entitlements
+      path: ConduitSSH/ConduitSSH.entitlements
       properties:
         com.apple.security.app-sandbox: true
         # Outbound SSH connections.
@@ -60,8 +60,8 @@ targets:
         com.apple.security.files.bookmarks.app-scope: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.conduit
-        PRODUCT_NAME: Conduit
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.conduit-ssh
+        PRODUCT_NAME: ConduitSSH
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "-"

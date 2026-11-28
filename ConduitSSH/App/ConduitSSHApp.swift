@@ -1,14 +1,14 @@
 import SwiftUI
 
 @main
-struct ConduitApp: App {
-    @NSApplicationDelegateAdaptor(ConduitAppDelegate.self) private var appDelegate
+struct ConduitSSHApp: App {
+    @NSApplicationDelegateAdaptor(ConduitSSHAppDelegate.self) private var appDelegate
     @StateObject private var store = ConnectionStore()
     @StateObject private var sessions = SessionManager()
     @StateObject private var transfers = TransferQueue.shared
 
     var body: some Scene {
-        Window("Conduit", id: "main") {
+        Window("Conduit SSH", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(sessions)
@@ -33,7 +33,7 @@ struct ConduitApp: App {
 }
 
 extension Notification.Name {
-    static let newConnectionRequested = Notification.Name("ConduitNewConnectionRequested")
+    static let newConnectionRequested = Notification.Name("ConduitSSHNewConnectionRequested")
 }
 
 struct AppCommands: Commands {

@@ -151,7 +151,7 @@ final class DragOutDownloads {
         panel.directoryURL = folder
         panel.prompt = "Download Here"
         let what = items.count == 1 ? "\"\(items[0].file.name)\"" : "\(items.count) items"
-        panel.message = "Conduit needs permission to save into \"\(folder.lastPathComponent)\". Choose the folder to download \(what) into."
+        panel.message = "Conduit SSH needs permission to save into \"\(folder.lastPathComponent)\". Choose the folder to download \(what) into."
         guard panel.runModal() == .OK, let chosen = panel.url else {
             items.forEach { $0.completion(CocoaError(.userCancelled)) }
             return
@@ -182,7 +182,7 @@ final class DragOutDownloads {
         case .cancelled:
             return .done(CocoaError(.userCancelled))
         case .failed(let message):
-            return .done(NSError(domain: "Conduit.Transfer", code: 1, userInfo: [NSLocalizedDescriptionKey: message]))
+            return .done(NSError(domain: "ConduitSSH.Transfer", code: 1, userInfo: [NSLocalizedDescriptionKey: message]))
         }
     }
 
@@ -209,7 +209,7 @@ final class DragOutDownloads {
     /// Whether the app can create files in `folder` (downloads are written to
     /// "<name>.download" next to the final file, then renamed).
     private static func canWrite(to folder: URL) -> Bool {
-        let probe = folder.appendingPathComponent(".conduit-write-check-\(UUID().uuidString)")
+        let probe = folder.appendingPathComponent(".conduit-ssh-write-check-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: probe.path, contents: nil) else { return false }
         try? FileManager.default.removeItem(at: probe)
         return true
