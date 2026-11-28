@@ -52,6 +52,32 @@ Then build and run the **Conduit** scheme (⌘R). Xcode fetches the Swift packag
 
 CI builds the app on every push (`.github/workflows/build.yml`).
 
+## Releasing
+
+Pushing a version tag on `main` publishes a GitHub release (`.github/workflows/release.yml`):
+
+```bash
+git tag v1.2.0 origin/main
+```
+
+```bash
+git push origin v1.2.0
+```
+
+The workflow checks that the tag's commit is on `main`, then builds a universal (Apple Silicon and Intel) Release build with version `1.2.0` and the commit count as the build number, and attaches `Conduit-1.2.0.dmg`, `Conduit-1.2.0.zip` and `SHA256SUMS.txt` to a release with generated notes. A tag with a suffix, such as `v1.2.0-beta.1`, becomes a pre-release. The `MARKETING_VERSION` in `project.yml` is only used for local builds.
+
+Without signing secrets the app is ad-hoc signed and not notarized, so macOS blocks it on first launch: open it once, then allow it in System Settings → Privacy & Security. To sign with a Developer ID certificate and notarize, add these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE` | base64 of the "Developer ID Application" certificate exported as `.p12` (`base64 -i cert.p12 \| pbcopy`) |
+| `MACOS_CERTIFICATE_PASSWORD` | the `.p12` password |
+| `APPLE_ID` | the Apple ID used to notarize |
+| `APPLE_TEAM_ID` | your 10-character team ID |
+| `APPLE_APP_PASSWORD` | an app-specific password for that Apple ID |
+
+With only the certificate secrets set, the app is signed but not notarized.
+
 ## Project layout
 
 ```
