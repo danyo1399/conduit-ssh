@@ -4,18 +4,25 @@ import SwiftUI
 struct ConduitApp: App {
     @StateObject private var store = ConnectionStore()
     @StateObject private var sessions = SessionManager()
+    @StateObject private var transfers = TransferQueue.shared
 
     var body: some Scene {
         Window("Conduit", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(sessions)
+                .environmentObject(transfers)
                 .frame(minWidth: 900, minHeight: 560)
         }
         .defaultSize(width: 1200, height: 760)
         .commands {
             AppCommands()
         }
+
+        Window("Transfers", id: "transfers") {
+            TransfersWindowView(queue: transfers)
+        }
+        .defaultSize(width: 720, height: 460)
 
         Settings {
             SettingsView()
@@ -30,6 +37,7 @@ extension Notification.Name {
 
 struct AppCommands: Commands {
     @FocusedObject private var session: SSHSession?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -43,6 +51,14 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("t", modifiers: [.command])
             .disabled(session?.state != .connected)
+        }
+
+        CommandGroup(before: .windowList) {
+            Button("Transfers") {
+                openWindow(id: "transfers")
+            }
+            .keyboardShortcut("t", modifiers: [.command, .option])
+            Divider()
         }
 
         CommandMenu("Connection") {

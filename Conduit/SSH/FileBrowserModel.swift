@@ -19,6 +19,7 @@ final class FileBrowserModel: ObservableObject {
 
     private var allFiles: [RemoteFile] = []
     private var sftp: SFTPClient?
+    private var opening: Task<SFTPClient, Error>?
     private var backStack: [String] = []
     private var forwardStack: [String] = []
     private unowned let session: SSHSession
@@ -26,8 +27,6 @@ final class FileBrowserModel: ObservableObject {
     init(session: SSHSession) {
         self.session = session
     }
-
-    var transfers: TransferManager { session.transfers }
 
     func reset() {
         let old = sftp
@@ -41,13 +40,18 @@ final class FileBrowserModel: ObservableObject {
         Task { try? await old?.close() }
     }
 
-    /// An SFTP subsystem channel, opened on first use and reused.
+    /// An SFTP subsystem channel, opened on first use and shared by the browser and
+    /// all transfers. Concurrent callers wait for the same open request.
     func sftpClient() async throws -> SFTPClient {
         if let sftp, sftp.isActive { return sftp }
+        if let opening { return try await opening.value }
         guard let client = session.client else {
             throw SessionError("Not connected.")
         }
-        let opened = try await client.openSFTP()
+        let task = Task { try await client.openSFTP() }
+        opening = task
+        defer { opening = nil }
+        let opened = try await task.value
         sftp = opened
         return opened
     }
@@ -192,28 +196,23 @@ final class FileBrowserModel: ObservableObject {
         }
     }
 
+    /// Adds uploads to the shared transfer queue.
     func upload(_ urls: [URL], into directory: String? = nil) async {
-        guard !urls.isEmpty else { return }
-        do {
-            let sftp = try await sftpClient()
-            let target = directory ?? path
-            transfers.upload(urls, to: target, sftp: sftp) { [weak self] in
-                guard let self, self.path == target else { return }
-                Task { await self.refresh() }
-            }
-        } catch {
-            errorMessage = ErrorDescription.describe(error)
-        }
+        guard !urls.isEmpty, !path.isEmpty else { return }
+        TransferQueue.shared.enqueueUploads(urls, to: directory ?? path, session: session)
     }
 
+    /// Adds downloads to the shared transfer queue.
     func download(_ targets: [RemoteFile], to directory: URL) async {
         guard !targets.isEmpty else { return }
-        do {
-            let sftp = try await sftpClient()
-            transfers.download(targets, to: directory, sftp: sftp)
-        } catch {
-            errorMessage = ErrorDescription.describe(error)
-        }
+        TransferQueue.shared.enqueueDownloads(targets, to: directory, session: session)
+    }
+
+    /// Refreshes the listing when an upload landed in the folder being shown.
+    func transferDidFinish(remotePath: String) {
+        let parent = RemotePath.parent(of: remotePath)
+        guard !path.isEmpty, parent == path || remotePath == path else { return }
+        Task { await refresh() }
     }
 
     private func perform(_ operation: (SFTPClient) async throws -> Void) async {

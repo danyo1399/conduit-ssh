@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 
 struct FileBrowserView: View {
     @ObservedObject var model: FileBrowserModel
-    @ObservedObject var transfers: TransferManager
+    @ObservedObject var transfers: TransferQueue
+    let connectionID: UUID
 
     @State private var selection = Set<RemoteFile.ID>()
     @State private var sortOrder: [KeyPathComparator<RemoteFile>] = [KeyPathComparator(\.name)]
@@ -41,10 +42,10 @@ struct FileBrowserView: View {
                 .padding(8)
                 .background(.bar)
             }
-            if showTransfers && !transfers.transfers.isEmpty {
+            if showTransfers && !sessionTransfers.isEmpty {
                 Divider()
-                TransfersView(manager: transfers)
-                    .frame(height: 150)
+                TransfersListView(queue: transfers, connectionID: connectionID, compact: true)
+                    .frame(height: 190)
             }
             statusBar
         }
@@ -256,16 +257,15 @@ struct FileBrowserView: View {
             if model.isLoading {
                 ProgressView().controlSize(.small)
             }
-            if !transfers.transfers.isEmpty {
+            if !sessionTransfers.isEmpty {
                 Button {
                     showTransfers.toggle()
                 } label: {
-                    Label(
-                        transfers.activeCount > 0 ? "\(transfers.activeCount) transferring" : "Transfers",
-                        systemImage: "arrow.up.arrow.down"
-                    )
+                    Label(transferStatus, systemImage: "arrow.up.arrow.down")
+                        .foregroundStyle(sessionTransfers.contains { $0.state.isFailure } ? Color.red : Color.secondary)
                 }
                 .buttonStyle(.borderless)
+                .help(showTransfers ? "Hide transfers" : "Show transfers")
             }
         }
         .font(.caption)
@@ -276,6 +276,19 @@ struct FileBrowserView: View {
     }
 
     // MARK: Helpers
+
+    private var sessionTransfers: [Transfer] {
+        transfers.transfers(for: connectionID)
+    }
+
+    private var transferStatus: String {
+        let active = sessionTransfers.filter { $0.state == .queued || $0.state.isActive }.count
+        let failed = sessionTransfers.filter { $0.state.isFailure }.count
+        var parts: [String] = []
+        if active > 0 { parts.append("\(active) transferring") }
+        if failed > 0 { parts.append("\(failed) failed") }
+        return parts.isEmpty ? "Transfers" : parts.joined(separator: " · ")
+    }
 
     private var sortedFiles: [RemoteFile] {
         let sorted = model.files.sorted(using: sortOrder)

@@ -15,7 +15,17 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - upload by drag-and-drop from Finder or with the Upload button (files and whole folders)
   - download files and folders to any folder (Downloads by default)
   - new folder or file, rename, delete (recursive), chmod editor, copy path
-  - transfer queue with progress, speed and cancel. Transfers keep 16 SFTP requests in flight, so they are much faster than one request at a time.
+  - double-click a folder to open it, or a file to download it
+- **Transfer queue**, like Cyberduck's:
+  - one queue for every connection, in a Transfers window (⌥⌘T) and in a panel under each connection's file browser
+  - runs up to N transfers at a time (1–10, default 3); the rest wait as *Queued* and can be dragged to reorder or moved to the top
+  - clear status per transfer: queued, preparing, running (progress, speed, time left, file count), completed, *completed with errors*, cancelled, failed
+  - **Retry** on any failed or cancelled transfer, plus **Retry Failed** for all of them. Retrying resumes: complete files are skipped and partial ones continue
+  - a folder transfer keeps going when one file fails and ends as *Completed with N errors*, listing the failed files with reasons. Retry redoes only those
+  - **resume** for interrupted downloads (from the `.download` partial file) and uploads (writing from the size already on the server)
+  - a "file already exists" dialog offering Overwrite, Resume, Rename (keep both) or Skip, with an option to apply the same answer to the rest of that transfer. A default for uploads and downloads can be set in Settings → Transfers
+  - transfers queued while a connection is down start when it reconnects. If a connection drops, its running transfers fail and can be retried after reconnecting
+  - the Dock icon and the toolbar show how many transfers are active, and the toolbar turns red when some failed
 - **Host key verification**: trust on first use, with a fingerprint prompt and a loud warning if a key changes. Manage trusted hosts in Settings → Known Hosts.
 
 ## Building
@@ -57,9 +67,12 @@ Conduit/
     GlueHandler.swift       Joins a local socket to an SSH channel (SwiftNIO)
     SOCKS5Handler.swift     Minimal SOCKS5 server for dynamic forwards
     FileBrowserModel.swift  SFTP browsing and file operations
-    TransferManager.swift   Pipelined uploads and downloads
     PrivateKeyParser.swift  Key parsing, fingerprints, Ed25519 generation
     HostKeyVerifier.swift   Trust on first use
+  Transfers/
+    Transfer.swift          One queued upload/download and its state
+    TransferQueue.swift     App-wide queue: concurrency limit, retry, reorder, conflict questions
+    TransferEngine.swift    Plans and runs a transfer: per-file errors, resume, pipelined SFTP I/O
   Views/                    SwiftUI views
 ```
 
@@ -84,6 +97,8 @@ These come from the SSH library and are worth knowing before you rely on the app
 - No ssh-agent, `~/.ssh/config` import or X11 forwarding yet. Jump hosts must be saved connections; one-off `user@host` jump specs aren't supported.
 - Remote forwards need an explicit port (not 0), and the server must allow them (`AllowTcpForwarding`, and `GatewayPorts` for non-loopback binds).
 - Files cannot be dragged out of the browser into Finder; use Download.
+- Transfers are not saved between app launches. An interrupted download leaves a `<name>.download` file next to its destination, which Retry continues from.
+- Resume trusts that the existing file is an earlier copy of the same file; it does not compare contents.
 
 ## Ideas for next steps
 

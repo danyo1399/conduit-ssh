@@ -5,6 +5,8 @@ struct SettingsView: View {
         TabView {
             TerminalSettingsView()
                 .tabItem { Label("Terminal", systemImage: "terminal") }
+            TransferSettingsView()
+                .tabItem { Label("Transfers", systemImage: "arrow.up.arrow.down") }
             KeyManagerView()
                 .tabItem { Label("Keys", systemImage: "key") }
             KnownHostsView()
@@ -43,6 +45,37 @@ private struct TerminalSettingsView: View {
             Text("Changes apply to new terminal tabs.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct TransferSettingsView: View {
+    @ObservedObject private var queue = TransferQueue.shared
+    @AppStorage(TransferQueue.Keys.uploadConflict) private var uploadConflict = ConflictPolicy.ask.rawValue
+    @AppStorage(TransferQueue.Keys.downloadConflict) private var downloadConflict = ConflictPolicy.ask.rawValue
+
+    var body: some View {
+        Form {
+            Section {
+                Stepper(value: $queue.maxConcurrent, in: 1...10) {
+                    Text("Transfer up to \(queue.maxConcurrent) at a time")
+                }
+                Text("Other transfers wait in the queue. Each transfer copies one file at a time with many requests in flight, so 2–4 is usually fastest.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("When a file already exists") {
+                Picker("Uploads", selection: $uploadConflict) {
+                    ForEach(ConflictPolicy.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                Picker("Downloads", selection: $downloadConflict) {
+                    ForEach(ConflictPolicy.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                Text("Resume continues a shorter existing file and skips one that is already complete. Retrying a failed transfer always resumes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }

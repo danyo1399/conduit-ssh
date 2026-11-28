@@ -1,118 +1,459 @@
 import SwiftUI
 
-struct TransfersView: View {
-    @ObservedObject var manager: TransferManager
+/// The transfer queue. With `connectionID` nil it shows every connection (the
+/// Transfers window); otherwise only that connection (the panel under Files).
+struct TransfersListView: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case active = "Active"
+        case failed = "Failed"
+        case completed = "Completed"
+
+        var id: String { rawValue }
+
+        @MainActor
+        func matches(_ transfer: Transfer) -> Bool {
+            switch self {
+            case .all: return true
+            case .active: return transfer.state == .queued || transfer.state.isActive
+            case .failed: return transfer.state.isFailure || transfer.state == .cancelled
+            case .completed: return transfer.state == .completed
+            }
+        }
+    }
+
+    @ObservedObject var queue: TransferQueue
+    var connectionID: UUID?
+    var compact = false
+
+    @State private var filter: Filter = .all
+    @Environment(\.openWindow) private var openWindow
+
+    private var scoped: [Transfer] {
+        connectionID.map { queue.transfers(for: $0) } ?? queue.transfers
+    }
+
+    private var items: [Transfer] {
+        scoped.filter { filter.matches($0) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Transfers").font(.headline)
-                Spacer()
-                if manager.activeCount > 0 {
-                    Button("Cancel All") { manager.cancelAll() }
-                        .buttonStyle(.borderless)
+            header
+            Divider()
+            if items.isEmpty {
+                Text(scoped.isEmpty ? "No transfers" : "No \(filter.rawValue.lowercased()) transfers")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(items) { transfer in
+                        TransferRow(transfer: transfer, queue: queue, showsConnection: connectionID == nil)
+                    }
+                    .onMove(perform: canReorder ? move : nil)
                 }
-                Button("Clear Finished") { manager.clearFinished() }
-                    .buttonStyle(.borderless)
-                    .disabled(manager.transfers.allSatisfy { !$0.isFinished })
+                .listStyle(.inset)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-
-            List(manager.transfers) { transfer in
-                TransferRow(transfer: transfer)
-            }
-            .listStyle(.plain)
         }
+    }
+
+    /// Drag-to-reorder maps list positions to queue positions, so only the full list allows it.
+    private var canReorder: Bool {
+        connectionID == nil && filter == .all
+    }
+
+    private func move(_ source: IndexSet, _ destination: Int) {
+        queue.move(fromOffsets: source, toOffset: destination)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            if compact {
+                Text("Transfers").font(.headline)
+            }
+            Picker("Show", selection: $filter) {
+                ForEach(Filter.allCases) { filter in
+                    Text(label(for: filter)).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+
+            Spacer()
+
+            if scoped.contains(where: { $0.state.canRetry && $0.state != .cancelled }) {
+                Button("Retry Failed") {
+                    for transfer in scoped where transfer.state.canRetry && transfer.state != .cancelled {
+                        queue.retry(transfer)
+                    }
+                }
+            }
+            if scoped.contains(where: { $0.state == .queued || $0.state.isActive }) {
+                Button("Cancel All") {
+                    queue.cancelAll(connectionID: connectionID)
+                }
+            }
+            Menu("Clear") {
+                Button("Clear Completed") {
+                    for transfer in scoped where transfer.state == .completed { queue.remove(transfer) }
+                }
+                Button("Clear All Finished") {
+                    for transfer in scoped where transfer.state.isFinished { queue.remove(transfer) }
+                }
+            }
+            .fixedSize()
+            .disabled(!scoped.contains { $0.state.isFinished })
+
+            if compact {
+                Button {
+                    openWindow(id: "transfers")
+                } label: {
+                    Image(systemName: "macwindow")
+                }
+                .buttonStyle(.borderless)
+                .help("Open the Transfers window (⌥⌘T)")
+            }
+        }
+        .controlSize(compact ? .small : .regular)
+        .padding(.horizontal, 10)
+        .padding(.vertical, compact ? 5 : 8)
+    }
+
+    private func label(for filter: Filter) -> String {
+        let count = scoped.filter { filter.matches($0) }.count
+        return filter == .all || count == 0 ? filter.rawValue : "\(filter.rawValue) (\(count))"
+    }
+}
+
+/// The standalone Transfers window (⌥⌘T), covering all connections.
+struct TransfersWindowView: View {
+    @ObservedObject var queue: TransferQueue
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TransfersListView(queue: queue)
+            Divider()
+            HStack {
+                Stepper(value: $queue.maxConcurrent, in: 1...10) {
+                    Text("Up to \(queue.maxConcurrent) at a time")
+                }
+                .fixedSize()
+                Spacer()
+                Text(summary)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .frame(minWidth: 560, minHeight: 320)
+    }
+
+    private var summary: String {
+        let active = queue.activeCount
+        let failed = queue.failedCount
+        var parts: [String] = []
+        if active > 0 { parts.append("\(active) in progress or queued") }
+        if failed > 0 { parts.append("\(failed) failed") }
+        return parts.isEmpty ? "\(queue.transfers.count) transfers" : parts.joined(separator: " · ")
     }
 }
 
 private struct TransferRow: View {
     @ObservedObject var transfer: Transfer
+    let queue: TransferQueue
+    let showsConnection: Bool
+
+    @State private var showFailures = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: transfer.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
-                .foregroundStyle(color)
-                .font(.title3)
+        HStack(alignment: .top, spacing: 10) {
+            statusIcon
+                .font(.title2)
+                .frame(width: 26)
+                .padding(.top, 1)
+
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(transfer.name).lineLimit(1)
+                HStack(spacing: 6) {
+                    Image(systemName: transfer.direction == .upload ? "arrow.up" : "arrow.down")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    Text(transfer.name)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                    if transfer.isDirectory {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if showsConnection {
+                        Text(transfer.connectionName)
+                            .font(.caption)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(.quaternary))
+                    }
                     Spacer()
-                    Text(detail)
+                    Text(sizeText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                if transfer.state == .running {
-                    ProgressView(value: transfer.fraction)
+
+                if transfer.state == .running || transfer.state == .preparing {
+                    ProgressView(value: transfer.state == .preparing ? nil : transfer.fraction)
                         .progressViewStyle(.linear)
                 }
-                Text(subtitle)
+
+                Text(detailText)
                     .font(.caption)
-                    .foregroundStyle(transfer.state.isFailure ? .red : .secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(detailColor)
+                    .lineLimit(2)
                     .truncationMode(.middle)
+                    .textSelection(.enabled)
+
+                if transfer.state == .completedWithErrors, !transfer.failedItems.isEmpty {
+                    DisclosureGroup(isExpanded: $showFailures) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(transfer.failedItems.prefix(200)) { item in
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.red)
+                                        .font(.caption2)
+                                    Text(item.relativePath.isEmpty ? transfer.name : item.relativePath)
+                                        .font(.caption.monospaced())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(item.message)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .textSelection(.enabled)
+                            }
+                            if transfer.failedItems.count > 200 {
+                                Text("…and \(transfer.failedItems.count - 200) more")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, 2)
+                    } label: {
+                        Text("Show \(transfer.failedItems.count) failed item\(transfer.failedItems.count == 1 ? "" : "s")")
+                            .font(.caption)
+                    }
+                }
             }
-            if !transfer.isFinished {
+
+            actionButtons
+                .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
+        .contextMenu { menu }
+    }
+
+    // MARK: Pieces
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        switch transfer.state {
+        case .queued:
+            Image(systemName: "clock").foregroundStyle(.secondary)
+        case .preparing, .running:
+            Image(systemName: transfer.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
+                .foregroundStyle(Color.accentColor)
+        case .waitingForDecision:
+            Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+        case .completed:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .completedWithErrors:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        case .cancelled:
+            Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+        case .failed:
+            Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+        }
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        HStack(spacing: 6) {
+            if transfer.state == .waitingForDecision {
+                Button("Decide…") { openWindow(id: "main") }
+                    .controlSize(.small)
+                    .help("The question is shown in the main window")
+            }
+            if transfer.state.canRetry {
                 Button {
-                    transfer.cancel()
+                    queue.retry(transfer)
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .help(transfer.state == .completedWithErrors
+                      ? "Retry the failed items"
+                      : "Retry, continuing from where it stopped")
+            }
+            if transfer.state == .queued || transfer.state.isActive {
+                Button {
+                    queue.cancel(transfer)
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.borderless)
                 .help("Cancel")
-            } else if transfer.direction == .download, transfer.state == .completed {
+            }
+            if transfer.direction == .download, transfer.state == .completed || transfer.state == .completedWithErrors {
                 Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: transfer.destination)])
+                    NSWorkspace.shared.activateFileViewerSelecting([transfer.localURL])
                 } label: {
                     Image(systemName: "magnifyingglass.circle")
                 }
                 .buttonStyle(.borderless)
                 .help("Show in Finder")
             }
+            if transfer.state.isFinished {
+                Button {
+                    queue.remove(transfer)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Remove from list")
+            }
         }
-        .padding(.vertical, 2)
     }
 
-    private var color: Color {
-        switch transfer.state {
-        case .completed: return .green
-        case .failed: return .red
-        case .cancelled: return .secondary
-        default: return .accentColor
+    @ViewBuilder
+    private var menu: some View {
+        if transfer.state.canRetry {
+            Button("Retry") { queue.retry(transfer) }
+        }
+        if transfer.state == .queued {
+            Button("Move to Top") { queue.moveToTop(transfer) }
+        }
+        if transfer.state == .queued || transfer.state.isActive {
+            Button("Cancel") { queue.cancel(transfer) }
+        }
+        Divider()
+        if transfer.direction == .download {
+            Button("Show in Finder") {
+                let url = FileManager.default.fileExists(atPath: transfer.localURL.path)
+                    ? transfer.localURL : transfer.localURL.deletingLastPathComponent()
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        } else {
+            Button("Show Source in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([transfer.localURL])
+            }
+        }
+        Button("Copy Remote Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(transfer.remotePath, forType: .string)
+        }
+        if let errorText {
+            Button("Copy Error") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(errorText, forType: .string)
+            }
+        }
+        if transfer.state.isFinished {
+            Divider()
+            Button("Remove from List") { queue.remove(transfer) }
         }
     }
 
-    private var detail: String {
-        let done = ByteCountFormatter.string(fromByteCount: transfer.bytesDone, countStyle: .file)
+    // MARK: Text
+
+    private var sizeText: String {
         let total = ByteCountFormatter.string(fromByteCount: transfer.bytesTotal, countStyle: .file)
         switch transfer.state {
-        case .running:
-            let speed = transfer.speedDescription
-            return "\(done) of \(total)" + (speed.isEmpty ? "" : " · \(speed)")
-        case .completed: return total
-        default: return ""
+        case .running, .waitingForDecision:
+            let done = ByteCountFormatter.string(fromByteCount: transfer.bytesDone, countStyle: .file)
+            return "\(done) of \(total)"
+        case .completed, .completedWithErrors:
+            return total
+        default:
+            return ""
         }
     }
 
-    private var subtitle: String {
+    private var detailText: String {
+        let route = transfer.direction == .upload
+            ? "to \(transfer.remotePath)"
+            : "to \(transfer.localURL.deletingLastPathComponent().path)"
         switch transfer.state {
-        case .queued: return "Waiting…"
+        case .queued:
+            if transfer.session?.state != .connected {
+                return "Queued · waiting for \(transfer.connectionName) to connect"
+            }
+            return "Queued · \(route)"
+        case .preparing:
+            return "Preparing… \(transfer.currentItem)"
         case .running:
-            return transfer.currentItem.isEmpty || transfer.currentItem == transfer.name
-                ? "\(transfer.source) → \(transfer.destination)"
-                : transfer.currentItem
-        case .completed: return "Done · \(transfer.destination)"
-        case .cancelled: return "Cancelled"
-        case .failed(let message): return message
+            var parts: [String] = []
+            if let speed = transfer.bytesPerSecond {
+                parts.append(ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s")
+                if speed > 0, transfer.bytesTotal > transfer.bytesDone {
+                    parts.append(Self.remaining(seconds: Double(transfer.bytesTotal - transfer.bytesDone) / speed))
+                }
+            }
+            if transfer.isDirectory {
+                parts.append("\(transfer.filesDone + transfer.filesSkipped) of \(transfer.filesTotal) files")
+            }
+            if !transfer.currentItem.isEmpty, transfer.isDirectory {
+                parts.append(transfer.currentItem)
+            }
+            return parts.isEmpty ? route : parts.joined(separator: " · ")
+        case .waitingForDecision:
+            return "Waiting for you to decide what to do with an existing file"
+        case .completed:
+            return "Completed · " + filesSummary + route
+        case .completedWithErrors:
+            let failed = transfer.failedItems.count
+            return "Completed with \(failed) error\(failed == 1 ? "" : "s") · " + filesSummary + route
+        case .cancelled:
+            return transfer.bytesDone > 0 ? "Cancelled · Retry continues where it stopped" : "Cancelled"
+        case .failed(let message):
+            return message
         }
     }
-}
 
-extension Transfer.State {
-    var isFailure: Bool {
-        if case .failed = self { return true }
-        return false
+    private var filesSummary: String {
+        guard transfer.isDirectory || transfer.filesSkipped > 0 else { return "" }
+        var text = "\(transfer.filesDone) file\(transfer.filesDone == 1 ? "" : "s")"
+        if transfer.filesSkipped > 0 { text += ", \(transfer.filesSkipped) skipped" }
+        return text + " · "
+    }
+
+    private var errorText: String? {
+        switch transfer.state {
+        case .failed(let message):
+            return message
+        case .completedWithErrors:
+            return transfer.failedItems
+                .map { "\($0.relativePath.isEmpty ? transfer.name : $0.relativePath): \($0.message)" }
+                .joined(separator: "\n")
+        default:
+            return nil
+        }
+    }
+
+    private var detailColor: Color {
+        switch transfer.state {
+        case .failed: return .red
+        case .completedWithErrors, .waitingForDecision: return .orange
+        default: return .secondary
+        }
+    }
+
+    private static func remaining(seconds: Double) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = seconds >= 3600 ? [.hour, .minute] : [.minute, .second]
+        formatter.unitsStyle = .abbreviated
+        return (formatter.string(from: seconds) ?? "") + " left"
     }
 }

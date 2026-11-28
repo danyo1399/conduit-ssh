@@ -22,6 +22,8 @@ struct SessionContainerView: View {
     let onEdit: () -> Void
 
     @State private var tab: Tab = .terminal
+    @EnvironmentObject private var transfers: TransferQueue
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Group {
@@ -75,6 +77,16 @@ struct SessionContainerView: View {
                     }
                     .help("Connect")
                 }
+                Button {
+                    openWindow(id: "transfers")
+                } label: {
+                    Label("Transfers", systemImage: "arrow.up.arrow.down")
+                        .overlay(alignment: .topTrailing) {
+                            TransferBadge(active: transfers.activeCount, failed: transfers.failedCount)
+                                .offset(x: 8, y: -6)
+                        }
+                }
+                .help("Transfers (⌥⌘T)")
                 Button(action: onEdit) {
                     Label("Edit Connection", systemImage: "slider.horizontal.3")
                 }
@@ -100,9 +112,27 @@ struct SessionContainerView: View {
         case .terminal:
             TerminalTabsView(session: session)
         case .files:
-            FileBrowserView(model: session.fileBrowser, transfers: session.transfers)
+            FileBrowserView(model: session.fileBrowser, transfers: TransferQueue.shared, connectionID: session.id)
         case .tunnels:
             PortForwardsView(manager: session.forwards, session: session, onEdit: onEdit)
+        }
+    }
+}
+
+/// Count shown on the toolbar's Transfers button: active transfers, or red when some failed.
+private struct TransferBadge: View {
+    let active: Int
+    let failed: Int
+
+    var body: some View {
+        if active > 0 || failed > 0 {
+            Text(active > 0 ? "\(active)" : "!")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 14, minHeight: 14)
+                .background(Capsule().fill(active > 0 ? Color.accentColor : Color.red))
+                .allowsHitTesting(false)
         }
     }
 }

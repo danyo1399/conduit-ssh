@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: ConnectionStore
     @EnvironmentObject private var sessions: SessionManager
+    @EnvironmentObject private var transfers: TransferQueue
 
     @State private var selection: UUID?
     @State private var editorTarget: EditorTarget?
@@ -47,6 +48,12 @@ struct ContentView: View {
             }
         } message: { _ in
             Text("The saved password is also removed from the Keychain. This cannot be undone.")
+        }
+        // "File already exists" questions from any transfer are asked here.
+        .sheet(item: Binding(get: { transfers.activeConflict }, set: { _ in })) { request in
+            ConflictPromptView(request: request) { action, applyToAll in
+                transfers.answer(request, action: action, applyToAll: applyToAll)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .newConnectionRequested)) { _ in
             editorTarget = .new

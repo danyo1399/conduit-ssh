@@ -45,7 +45,6 @@ final class SSHSession: ObservableObject, Identifiable {
 
     lazy var fileBrowser = FileBrowserModel(session: self)
     lazy var forwards = PortForwardManager(session: self)
-    let transfers = TransferManager()
 
     init(connection: SSHConnection, store: ConnectionStore) {
         self.id = connection.id
@@ -96,6 +95,8 @@ final class SSHSession: ObservableObject, Identifiable {
             }
             forwards.syncRules(from: connection)
             forwards.startAutoStartForwards()
+            // Transfers queued while disconnected can start now.
+            TransferQueue.shared.schedule()
             if terminals.isEmpty {
                 openTerminal()
             }
@@ -176,8 +177,8 @@ final class SSHSession: ObservableObject, Identifiable {
         let client = self.client
         self.client = nil
         forwards.stopAll()
+        TransferQueue.shared.connectionDidClose(id, userInitiated: true)
         fileBrowser.reset()
-        transfers.cancelAll()
         for terminal in terminals {
             terminal.close()
         }
@@ -192,8 +193,8 @@ final class SSHSession: ObservableObject, Identifiable {
         guard client != nil else { return } // we initiated it
         client = nil
         forwards.stopAll()
+        TransferQueue.shared.connectionDidClose(id, userInitiated: false)
         fileBrowser.reset()
-        transfers.cancelAll()
         for terminal in terminals {
             terminal.markDisconnected()
         }
