@@ -19,7 +19,11 @@ struct SidebarView: View {
                 if !items.isEmpty {
                     Section(group.isEmpty ? "Connections" : group) {
                         ForEach(items) { connection in
-                            ConnectionRow(connection: connection, session: sessions.existingSession(for: connection.id))
+                            ConnectionRow(
+                                connection: connection,
+                                session: sessions.existingSession(for: connection.id),
+                                via: store.jumpDescription(for: connection)
+                            )
                                 .tag(connection.id)
                                 .contextMenu { menu(for: connection) }
                         }
@@ -67,11 +71,8 @@ struct SidebarView: View {
         Button("Edit…") { onEdit(connection) }
         Button("Duplicate") { store.duplicate(connection) }
         Button("Copy ssh Command") {
-            var command = "ssh "
-            if connection.port != 22 { command += "-p \(connection.port) " }
-            command += "\(connection.username)@\(connection.host)"
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(command, forType: .string)
+            NSPasteboard.general.setString(store.sshCommand(for: connection), forType: .string)
         }
         Divider()
         Button("Delete…", role: .destructive) { onDelete(connection) }
@@ -81,6 +82,7 @@ struct SidebarView: View {
 private struct ConnectionRow: View {
     let connection: SSHConnection
     let session: SSHSession?
+    let via: String?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -92,10 +94,11 @@ private struct ConnectionRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(connection.displayName)
                     .lineLimit(1)
-                Text("\(connection.username)@\(connection.endpoint)")
+                Text("\(connection.username)@\(connection.endpoint)" + (via.map { " via \($0)" } ?? ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help(via.map { "Through \($0)" } ?? "")
             }
         }
         .padding(.vertical, 2)

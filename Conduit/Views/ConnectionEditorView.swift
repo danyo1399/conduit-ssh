@@ -76,6 +76,28 @@ struct ConnectionEditorView: View {
                 }
 
                 Section {
+                    Picker("Jump host", selection: $draft.jumpHostID) {
+                        Text("None (connect directly)").tag(UUID?.none)
+                        let candidates = store.possibleJumpHosts(for: draft)
+                        if !candidates.isEmpty { Divider() }
+                        ForEach(candidates) { host in
+                            Text("\(host.displayName) (\(host.username)@\(host.endpoint))").tag(UUID?.some(host.id))
+                        }
+                    }
+                    if let route = store.jumpDescription(for: draft) {
+                        Text("Route: this Mac → \(route) → \(draft.host.isEmpty ? "this host" : draft.host)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Proxy Jump")
+                } footer: {
+                    Text("Like ssh -J. The connection is tunnelled through another saved connection, which uses its own login. Host names are resolved by the jump host, so private addresses work.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
                     if draft.forwards.isEmpty {
                         Text("No port forwards")
                             .foregroundStyle(.secondary)

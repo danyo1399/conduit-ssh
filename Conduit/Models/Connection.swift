@@ -26,6 +26,9 @@ struct SSHConnection: Codable, Identifiable, Hashable {
     var authMethod: AuthMethod = .password
     /// The `SSHKeyItem.id` used when `authMethod == .privateKey`.
     var keyID: UUID?
+    /// Another saved connection to tunnel through, like OpenSSH's ProxyJump.
+    /// The jump host may itself have a jump host, forming a chain.
+    var jumpHostID: UUID?
     /// Optional folder name used to group connections in the sidebar.
     var group: String = ""
     /// Directory the file browser opens on connect. Empty means the login directory.
@@ -63,6 +66,7 @@ struct SSHConnection: Codable, Identifiable, Hashable {
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
         authMethod = try c.decodeIfPresent(AuthMethod.self, forKey: .authMethod) ?? .password
         keyID = try c.decodeIfPresent(UUID.self, forKey: .keyID)
+        jumpHostID = try c.decodeIfPresent(UUID.self, forKey: .jumpHostID)
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
         initialRemotePath = try c.decodeIfPresent(String.self, forKey: .initialRemotePath) ?? ""
         forwards = try c.decodeIfPresent([PortForward].self, forKey: .forwards) ?? []

@@ -36,6 +36,10 @@ final class SSHSession: ObservableObject, Identifiable {
     @Published var passwordRequest: PasswordRequest?
 
     private(set) var client: SSHClient?
+    /// Clients for the jump hosts, first hop first. The target client runs over the last one.
+    private var jumpClients: [SSHClient] = []
+    /// While connecting through jump hosts: the hop currently being connected.
+    @Published private(set) var connectingHop: String?
     private var hostKeyContinuation: CheckedContinuation<Bool, Never>?
     private weak var store: ConnectionStore?
 
@@ -52,7 +56,9 @@ final class SSHSession: ObservableObject, Identifiable {
     var statusText: String {
         switch state {
         case .idle: return "Not connected"
-        case .connecting: return "Connecting…"
+        case .connecting:
+            if let hop = connectingHop { return "Connecting to \(hop)…" }
+            return "Connecting…"
         case .connected: return "Connected"
         case .failed(let message): return message
         case .disconnected: return "Disconnected"
@@ -72,24 +78,12 @@ final class SSHSession: ObservableObject, Identifiable {
         state = .connecting
 
         do {
-            let auth = try await makeAuthenticationMethod()
-            let verifier = HostKeyVerifier(host: connection.host, port: connection.port) { [weak self] challenge in
-                guard let self else { return false }
-                return await self.askToTrust(challenge)
-            }
-
-            var settings = SSHClientSettings(
-                host: connection.host,
-                port: connection.port,
-                authenticationMethod: { auth },
-                hostKeyValidator: .custom(verifier)
-            )
-            // Adds ssh-rsa host keys / RSA auth, AES128-CTR and DH group 14 for older servers.
-            settings.algorithms = .all
-            settings.connectTimeout = .seconds(15)
-
-            let client = try await SSHClient.connect(to: settings)
+            guard let store else { throw SessionError("The connection list is unavailable.") }
+            let hops = try store.jumpChain(for: connection)
+            let (client, jumpClients) = try await connectChain(hops: hops)
+            connectingHop = nil
             self.client = client
+            self.jumpClients = jumpClients
             client.onDisconnect { [weak self] in
                 Task { @MainActor in self?.handleRemoteDisconnect() }
             }
@@ -107,10 +101,74 @@ final class SSHSession: ObservableObject, Identifiable {
             }
         } catch is CancellationError {
             client = nil
+            connectingHop = nil
             state = .idle
         } catch {
             client = nil
+            connectingHop = nil
             state = .failed(ErrorDescription.describe(error))
+        }
+    }
+
+    /// Connects to each jump host in turn, opening the next hop as a direct-tcpip
+    /// channel through the previous one (ProxyJump), and finally the target.
+    private func connectChain(hops: [SSHConnection]) async throws -> (SSHClient, [SSHClient]) {
+        var opened: [SSHClient] = []
+        do {
+            for hop in hops + [connection] {
+                let isTarget = hop.id == connection.id
+                if !hops.isEmpty {
+                    connectingHop = isTarget ? hop.displayName : "jump host \(hop.displayName)"
+                }
+                let settings = try await makeSettings(for: hop)
+                let next: SSHClient
+                do {
+                    if let previous = opened.last {
+                        next = try await previous.jump(to: settings)
+                    } else {
+                        next = try await SSHClient.connect(to: settings)
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch where !hops.isEmpty {
+                    let role = isTarget ? hop.displayName : "Jump host \(hop.displayName)"
+                    throw SessionError("\(role): \(ErrorDescription.describe(error))")
+                }
+                opened.append(next)
+            }
+        } catch {
+            for client in opened.reversed() {
+                try? await client.close()
+            }
+            throw error
+        }
+        let target = opened.removeLast()
+        return (target, opened)
+    }
+
+    private func makeSettings(for hop: SSHConnection) async throws -> SSHClientSettings {
+        let auth = try await makeAuthenticationMethod(for: hop)
+        let verifier = HostKeyVerifier(host: hop.host, port: hop.port) { [weak self] challenge in
+            guard let self else { return false }
+            return await self.askToTrust(challenge)
+        }
+        var settings = SSHClientSettings(
+            host: hop.host,
+            port: hop.port,
+            authenticationMethod: { auth },
+            hostKeyValidator: .custom(verifier)
+        )
+        // Adds ssh-rsa host keys / RSA auth, AES128-CTR and DH group 14 for older servers.
+        settings.algorithms = .all
+        settings.connectTimeout = .seconds(15)
+        return settings
+    }
+
+    private func closeJumpClients() async {
+        let clients = jumpClients
+        jumpClients = []
+        for client in clients.reversed() {
+            try? await client.close()
         }
     }
 
@@ -127,6 +185,7 @@ final class SSHSession: ObservableObject, Identifiable {
         selectedTerminalID = nil
         state = .disconnected
         try? await client?.close()
+        await closeJumpClients()
     }
 
     private func handleRemoteDisconnect() {
@@ -138,7 +197,8 @@ final class SSHSession: ObservableObject, Identifiable {
         for terminal in terminals {
             terminal.markDisconnected()
         }
-        state = .failed("Connection closed by the server.")
+        state = .failed(jumpClients.isEmpty ? "Connection closed by the server." : "Connection closed by the server or a jump host.")
+        Task { await closeJumpClients() }
     }
 
     // MARK: Terminals
@@ -165,24 +225,26 @@ final class SSHSession: ObservableObject, Identifiable {
 
     // MARK: Authentication
 
-    private func makeAuthenticationMethod() async throws -> SSHAuthenticationMethod {
-        let username = connection.username
-        switch connection.authMethod {
+    private func makeAuthenticationMethod(for hop: SSHConnection) async throws -> SSHAuthenticationMethod {
+        let username = hop.username
+        switch hop.authMethod {
         case .password:
-            if let saved = store?.password(for: connection), !saved.isEmpty {
+            if let saved = store?.password(for: hop), !saved.isEmpty {
                 return .passwordBased(username: username, password: saved)
             }
-            guard let answer = await askForPassword() else {
+            guard let answer = await askForPassword(for: hop) else {
                 throw CancellationError()
             }
             if answer.save {
-                try? store?.save(connection, password: answer.password)
+                // Save onto the stored copy so unrelated fields are not overwritten.
+                let stored = store?.connection(id: hop.id) ?? hop
+                try? store?.save(stored, password: answer.password)
             }
             return .passwordBased(username: username, password: answer.password)
 
         case .privateKey:
-            guard let keyID = connection.keyID, let key = store?.key(id: keyID) else {
-                throw SessionError("No SSH key is selected for this connection.")
+            guard let keyID = hop.keyID, let key = store?.key(id: keyID) else {
+                throw SessionError("No SSH key is selected for \"\(hop.displayName)\".")
             }
             guard let text = try KeychainService.string(for: .privateKey(key: keyID)) else {
                 throw SessionError("The private key \"\(key.name)\" is missing from the Keychain.")
@@ -193,8 +255,9 @@ final class SSHSession: ObservableObject, Identifiable {
         }
     }
 
-    private func askForPassword() async -> (password: String, save: Bool)? {
-        let prompt = "Password for \(connection.username)@\(connection.endpoint)"
+    private func askForPassword(for hop: SSHConnection) async -> (password: String, save: Bool)? {
+        let isJumpHost = hop.id != connection.id
+        let prompt = "Password for \(hop.username)@\(hop.endpoint)" + (isJumpHost ? " (jump host)" : "")
         return await withCheckedContinuation { continuation in
             passwordRequest = PasswordRequest(prompt: prompt, continuation: continuation)
         }

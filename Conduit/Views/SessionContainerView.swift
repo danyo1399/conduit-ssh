@@ -31,7 +31,7 @@ struct SessionContainerView: View {
             case .connecting:
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("Connecting to \(session.connection.endpoint)…")
+                    Text(session.connectingHop.map { "Connecting to \($0)…" } ?? "Connecting to \(session.connection.endpoint)…")
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

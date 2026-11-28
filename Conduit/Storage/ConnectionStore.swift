@@ -56,7 +56,76 @@ final class ConnectionStore: ObservableObject {
     func delete(_ connection: SSHConnection) {
         KeychainService.delete(.password(connection: connection.id))
         connections.removeAll { $0.id == connection.id }
+        // Connections that jumped through the deleted host now connect directly.
+        for index in connections.indices where connections[index].jumpHostID == connection.id {
+            connections[index].jumpHostID = nil
+        }
         persistConnections()
+    }
+
+    // MARK: Jump hosts
+
+    struct JumpChainError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static let maxJumpHops = 8
+
+    /// The jump hosts to go through to reach `connection`, first hop first.
+    /// Empty when the connection is direct.
+    func jumpChain(for connection: SSHConnection) throws -> [SSHConnection] {
+        var chain: [SSHConnection] = []
+        var visited: Set<UUID> = [connection.id]
+        var nextID = connection.jumpHostID
+        while let id = nextID {
+            guard let hop = self.connection(id: id) else {
+                throw JumpChainError(message: "The jump host for \"\(chain.last?.displayName ?? connection.displayName)\" no longer exists. Edit the connection to pick another.")
+            }
+            guard !visited.contains(id) else {
+                throw JumpChainError(message: "The jump hosts form a loop at \"\(hop.displayName)\".")
+            }
+            guard chain.count < Self.maxJumpHops else {
+                throw JumpChainError(message: "More than \(Self.maxJumpHops) jump hosts in a row.")
+            }
+            visited.insert(id)
+            chain.insert(hop, at: 0)
+            nextID = hop.jumpHostID
+        }
+        return chain
+    }
+
+    /// Connections that can be picked as the jump host for `connection` without creating a loop.
+    func possibleJumpHosts(for connection: SSHConnection) -> [SSHConnection] {
+        connections
+            .filter { candidate in
+                guard candidate.id != connection.id else { return false }
+                // Reject candidates whose own chain already goes through `connection`.
+                let chain = (try? jumpChain(for: candidate)) ?? []
+                return !chain.contains { $0.id == connection.id }
+            }
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    /// "bastion → inner-jump", or nil for a direct connection.
+    func jumpDescription(for connection: SSHConnection) -> String? {
+        guard connection.jumpHostID != nil else { return nil }
+        guard let chain = try? jumpChain(for: connection), !chain.isEmpty else { return "missing jump host" }
+        return chain.map(\.displayName).joined(separator: " → ")
+    }
+
+    /// The `ssh` command line for a connection, including -J for jump hosts.
+    func sshCommand(for connection: SSHConnection) -> String {
+        func spec(_ c: SSHConnection) -> String {
+            "\(c.username)@\(c.host)" + (c.port == 22 ? "" : ":\(c.port)")
+        }
+        var command = "ssh "
+        if let chain = try? jumpChain(for: connection), !chain.isEmpty {
+            command += "-J " + chain.map(spec).joined(separator: ",") + " "
+        }
+        if connection.port != 22 { command += "-p \(connection.port) " }
+        command += "\(connection.username)@\(connection.host)"
+        return command
     }
 
     func duplicate(_ connection: SSHConnection) {

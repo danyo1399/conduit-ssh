@@ -8,6 +8,7 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
 - **Keychain storage**: passwords, private keys and key passphrases are stored in your login Keychain. They are never written to the app's JSON files. If no password is saved, the app asks for it at connect time and can save it for you.
 - **SSH keys**: import existing keys (paste or pick the file) or generate a new Ed25519 key, then copy the public key for `authorized_keys`.
 - **Terminal**: full xterm-256color terminal ([SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)) with several tabs per connection, all sharing one SSH connection. It handles window resizing and OSC 52 clipboard copy, and lets you set the font and theme.
+- **ProxyJump / bastion hosts**: route a connection through another saved connection, like `ssh -J`. Jump hosts can be chained (up to 8 hops), and each hop uses its own saved password or key and its own host key check. Host names are resolved by the jump host, so internal names and private IPs work. The terminal, file browser and port forwards all run through the jump.
 - **Port forwarding**: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`) forwards. Forwards are saved per connection, can start automatically on connect, and show their status and open-connection count.
 - **File browser (SFTP)**, similar to Cyberduck:
   - browse with back, forward, up, breadcrumbs and a typed path; filter; show hidden files
@@ -80,13 +81,12 @@ These come from the SSH library and are worth knowing before you rely on the app
 - **RSA keys use SHA-1 signatures (`ssh-rsa`).** OpenSSH 8.8 and later reject these by default, so RSA keys fail on most modern servers. Use Ed25519 keys; Settings → Keys can generate one.
 - **Key formats**: Ed25519 and RSA keys in OpenSSH format (encrypted or not), and ECDSA keys in unencrypted PEM format. ECDSA keys in OpenSSH format and encrypted PEM keys are not supported. Convert them with `ssh-keygen -p -m PEM -f key` (ECDSA) or `ssh-keygen -p -f key` (to OpenSSH format).
 - **No keyboard-interactive auth.** Servers that only offer keyboard-interactive or 2FA prompts will not accept a password login.
-- No ssh-agent, `~/.ssh/config` import, ProxyJump/bastion support or X11 forwarding yet.
+- No ssh-agent, `~/.ssh/config` import or X11 forwarding yet. Jump hosts must be saved connections; one-off `user@host` jump specs aren't supported.
 - Remote forwards need an explicit port (not 0), and the server must allow them (`AllowTcpForwarding`, and `GatewayPorts` for non-loopback binds).
 - Files cannot be dragged out of the browser into Finder; use Download.
 
 ## Ideas for next steps
 
-- ProxyJump (Citadel has `SSHClient.jump(to:)`)
 - `rsa-sha2-256/512` signing for RSA keys
 - Import hosts from `~/.ssh/config`
 - Remote file editing (download, open in an editor, re-upload on save)
