@@ -229,6 +229,9 @@ struct FileBrowserView: View {
             if targets.count == 1, let file = targets.first, file.isDirectory || file.kind == .symlink {
                 Button("Open") { Task { await model.open(file) } }
             }
+            if targets.count == 1, let file = targets.first, file.kind == .file || file.kind == .symlink {
+                Button("Edit") { model.edit(file) }
+            }
             Button("Download…") { download(targets) }
             if targets.count == 1, let file = targets.first, file.isDirectory {
                 Button("Upload Into Folder…") { chooseUpload(into: file.path) }

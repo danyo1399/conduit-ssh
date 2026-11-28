@@ -208,6 +208,11 @@ final class FileBrowserModel: ObservableObject {
         TransferQueue.shared.enqueueDownloads(targets, to: directory, session: session)
     }
 
+    /// Opens a file in a text editor window. Saving there uploads it back.
+    func edit(_ file: RemoteFile) {
+        RemoteEditorController.open(file, session: session)
+    }
+
     /// Refreshes the listing when an upload landed in the folder being shown.
     func transferDidFinish(remotePath: String) {
         let parent = RemotePath.parent(of: remotePath)
