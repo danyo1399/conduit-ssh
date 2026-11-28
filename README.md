@@ -1,6 +1,6 @@
-# Conduit
+# OpenSSH (macOS app)
 
-A native macOS SSH client written in SwiftUI. It combines a terminal, port forwarding and an SFTP file browser, with secrets kept in the Keychain.
+A native macOS SSH client written in SwiftUI. It is not related to the OpenSSH project (openssh.com); the name is this repository's. It combines a terminal, port forwarding and an SFTP file browser, with secrets kept in the Keychain.
 
 ## Features
 
@@ -30,10 +30,10 @@ xcodegen generate
 ```
 
 ```bash
-open Conduit.xcodeproj
+open OpenSSH.xcodeproj
 ```
 
-Then build and run the **Conduit** scheme (⌘R). Xcode fetches the Swift packages on first open. The project signs with "Sign to Run Locally" (`-`). To distribute the app, set your team in the target's Signing settings.
+Then build and run the **OpenSSH** scheme (⌘R). Xcode fetches the Swift packages on first open. The project signs with "Sign to Run Locally" (`-`). To distribute the app, set your team in the target's Signing settings.
 
 CI builds the app on every push (`.github/workflows/build.yml`).
 
@@ -41,8 +41,8 @@ CI builds the app on every push (`.github/workflows/build.yml`).
 
 ```
 project.yml                 XcodeGen spec: targets, packages, entitlements
-Conduit/
-  App/ConduitApp.swift      App entry, menu commands
+OpenSSH/
+  App/OpenSSHApp.swift      App entry, menu commands
   Models/                   SSHConnection, PortForward, SSHKeyItem, RemoteFile
   Storage/
     KeychainService.swift   Generic-password Keychain wrapper
@@ -68,8 +68,8 @@ SSH is implemented in pure Swift on [Citadel](https://github.com/orlandos-nl/Cit
 
 The app is sandboxed, so its data lives in its container:
 
-- `~/Library/Containers/com.example.conduit/Data/Library/Application Support/Conduit/`: `connections.json`, `keys.json` (metadata and public keys only) and `known_hosts.json`
-- Keychain: items with service `com.example.conduit`
+- `~/Library/Containers/com.example.openssh/Data/Library/Application Support/OpenSSH/`: `connections.json`, `keys.json` (metadata and public keys only) and `known_hosts.json`
+- Keychain: items with service `com.example.openssh`
 
 Because of the sandbox, the app cannot read `~/.ssh/config`, `~/.ssh/known_hosts` or your keys on its own. Import keys through the Import dialog (press ⇧⌘. in the file dialog to show `~/.ssh`).
 
@@ -77,7 +77,7 @@ Because of the sandbox, the app cannot read `~/.ssh/config`, `~/.ssh/known_hosts
 
 These come from the SSH library and are worth knowing before you rely on the app:
 
-- **RSA keys use SHA-1 signatures (`ssh-rsa`).** OpenSSH 8.8 and later reject these by default, so RSA keys fail on most modern servers. Use Ed25519 keys; Settings → Keys can generate one.
+- **RSA keys use SHA-1 signatures (`ssh-rsa`).** OpenSSH servers from 8.8 on reject these by default, so RSA keys fail on most modern servers. Use Ed25519 keys; Settings → Keys can generate one.
 - **Key formats**: Ed25519 and RSA keys in OpenSSH format (encrypted or not), and ECDSA keys in unencrypted PEM format. ECDSA keys in OpenSSH format and encrypted PEM keys are not supported. Convert them with `ssh-keygen -p -m PEM -f key` (ECDSA) or `ssh-keygen -p -f key` (to OpenSSH format).
 - **No keyboard-interactive auth.** Servers that only offer keyboard-interactive or 2FA prompts will not accept a password login.
 - No ssh-agent, `~/.ssh/config` import, ProxyJump/bastion support or X11 forwarding yet.

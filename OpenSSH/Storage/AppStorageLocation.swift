@@ -1,11 +1,11 @@
 import Foundation
 
-/// JSON files under ~/Library/Application Support/Conduit (inside the sandbox
+/// JSON files under ~/Library/Application Support/OpenSSH (inside the sandbox
 /// container when sandboxed). Only non-secret data is written here.
 enum AppStorageLocation {
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("Conduit", isDirectory: true)
+        let dir = base.appendingPathComponent("OpenSSH", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -19,7 +19,7 @@ enum AppStorageLocation {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            NSLog("Conduit: failed to decode \(name): \(error)")
+            NSLog("OpenSSH: failed to decode \(name): \(error)")
             return nil
         }
     }
@@ -31,7 +31,7 @@ enum AppStorageLocation {
             let data = try encoder.encode(value)
             try data.write(to: file(name), options: .atomic)
         } catch {
-            NSLog("Conduit: failed to save \(name): \(error)")
+            NSLog("OpenSSH: failed to save \(name): \(error)")
         }
     }
 }

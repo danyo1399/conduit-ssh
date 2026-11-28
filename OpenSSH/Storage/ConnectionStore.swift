@@ -110,7 +110,7 @@ final class ConnectionStore: ObservableObject {
     /// Create a new Ed25519 key pair and store it.
     @discardableResult
     func generateEd25519Key(name: String) throws -> SSHKeyItem {
-        let comment = name.isEmpty ? "conduit" : name
+        let comment = name.isEmpty ? "openssh" : name
         let pem = PrivateKeyParser.generateEd25519(comment: comment)
         return try importKey(name: name.isEmpty ? "ED25519 key" : name, privateKeyText: pem, passphrase: nil)
     }

@@ -1,6 +1,6 @@
-name: Conduit
+name: OpenSSH
 options:
-  bundleIdPrefix: com.example.conduit
+  bundleIdPrefix: com.example.openssh
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -32,20 +32,20 @@ packages:
     from: 3.12.3
 
 targets:
-  Conduit:
+  OpenSSH:
     type: application
     platform: macOS
     sources:
-      - path: Conduit
+      - path: OpenSSH
     info:
-      path: Conduit/Info.plist
+      path: OpenSSH/Info.plist
       properties:
-        CFBundleDisplayName: Conduit
+        CFBundleDisplayName: OpenSSH
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
         LSMinimumSystemVersion: "15.0"
     entitlements:
-      path: Conduit/Conduit.entitlements
+      path: OpenSSH/OpenSSH.entitlements
       properties:
         com.apple.security.app-sandbox: true
         # Outbound SSH connections.
@@ -57,8 +57,8 @@ targets:
         com.apple.security.files.downloads.read-write: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.conduit
-        PRODUCT_NAME: Conduit
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.openssh
+        PRODUCT_NAME: OpenSSH
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "-"
