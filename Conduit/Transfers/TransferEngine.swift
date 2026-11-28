@@ -59,6 +59,12 @@ final class TransferEngine {
             }
         } catch {
             transfer.currentItem = ""
+            if transfer.pauseRequested {
+                // Partial data stays on disk / on the server for Resume.
+                transfer.pauseRequested = false
+                transfer.state = .paused
+                return
+            }
             // The queue may already have marked it failed (connection lost).
             if case .failed = transfer.state { return }
             if error is CancellationError || Task.isCancelled {
@@ -316,11 +322,22 @@ final class TransferEngine {
         return map
     }
 
+    /// Bytes that may be unwritten below the end of an interrupted upload: at most this
+    /// much data is ever in flight past the last confirmed contiguous offset.
+    private static let resumeBackoff = UInt64(window * chunkSize)
+
+    /// Hidden name an upload is written to before being renamed into place, so a
+    /// half-uploaded file never looks complete.
+    private static func partialName(for name: String) -> String {
+        ".\(name).conduit-part"
+    }
+
     private func uploadFile(_ item: PlanItem) async throws {
         let parent = RemotePath.parent(of: item.remotePath)
         var name = RemotePath.lastComponent(of: item.remotePath)
-        var offset: UInt64 = 0
         var entries = await remoteEntries(in: parent)
+        /// Set when continuing a file that already exists under its final name.
+        var appendToExisting: UInt64?
 
         if let existing = entries[name] {
             if existing.isDirectory {
@@ -341,17 +358,41 @@ final class TransferEngine {
             case .rename:
                 name = uniqueName(for: name) { entries[$0] != nil }
             case .resume:
+                // Our own uploads only appear under the final name once complete, so a
+                // same-size file is done. A shorter one was left by another program.
                 let have = existing.size ?? 0
                 if have == item.size {
-                    skip(item) // Already complete.
+                    skip(item)
                     return
                 }
-                if have < item.size { offset = have }
+                if have < item.size { appendToExisting = have }
             }
         }
 
         let target = RemotePath.join(parent, name)
-        try await upload(item, to: target, from: offset)
+
+        if let offset = appendToExisting {
+            try await upload(item, to: target, from: offset)
+        } else {
+            let partial = RemotePath.join(parent, Self.partialName(for: name))
+            var offset: UInt64 = 0
+            if let leftover = entries[Self.partialName(for: name)] {
+                let have = leftover.size ?? 0
+                if transfer.conflictDecision == .resume, have > 0, have <= item.size {
+                    // Chunks complete out of order, so the tail of an interrupted upload
+                    // can have gaps. Rewrite the last window to be safe.
+                    offset = have > Self.resumeBackoff ? have - Self.resumeBackoff : 0
+                }
+            }
+            try await upload(item, to: partial, from: offset)
+            if entries[name] != nil {
+                // SFTP v3 rename does not replace an existing file.
+                try? await sftp.remove(at: target)
+            }
+            try await sftp.rename(at: partial, to: target)
+            entries[Self.partialName(for: name)] = nil
+        }
+
         entries[name] = RemoteFile(name: name, path: target, kind: .file, size: item.size,
                                    modified: Date(), permissions: nil, owner: nil)
         remoteListings[parent] = entries
@@ -367,6 +408,8 @@ final class TransferEngine {
 
         let file: SFTPFile
         if startOffset > 0 {
+            // No .create: if the partial vanished, fail and start over rather than
+            // write at an offset into a new, empty file.
             file = try await sftp.openFile(filePath: remotePath, flags: [.write])
         } else {
             var attributes = SFTPFileAttributes()
@@ -377,30 +420,39 @@ final class TransferEngine {
         }
 
         do {
-            var offset = startOffset
+            var nextOffset = startOffset
+            // Everything below `confirmed` is known to be written. New chunks are never
+            // sent more than one window past it, which bounds where gaps can be.
+            var confirmed = startOffset
+            var completedAhead: [UInt64: Int] = [:]
             var reachedEnd = false
+            let limit = Self.resumeBackoff
             let transfer = self.transfer
-            try await withThrowingTaskGroup(of: Int.self) { group in
+            try await withThrowingTaskGroup(of: (UInt64, Int).self) { group in
                 var inFlight = 0
                 while true {
-                    while !reachedEnd && inFlight < Self.window {
+                    while !reachedEnd && inFlight < Self.window && nextOffset < confirmed + limit {
                         try Task.checkCancellation()
                         let data = try handle.read(upToCount: Self.chunkSize) ?? Data()
                         if data.isEmpty {
                             reachedEnd = true
                             break
                         }
-                        let chunkOffset = offset
-                        offset += UInt64(data.count)
+                        let chunkOffset = nextOffset
+                        nextOffset += UInt64(data.count)
                         inFlight += 1
                         group.addTask {
                             try await file.write(ByteBuffer(bytes: data), at: chunkOffset)
-                            return data.count
+                            return (chunkOffset, data.count)
                         }
                     }
-                    guard let written = try await group.next() else { break }
+                    guard let result = try await group.next() else { break }
                     inFlight -= 1
-                    transfer.bytesDone += Int64(written)
+                    transfer.bytesDone += Int64(result.1)
+                    completedAhead[result.0] = result.1
+                    while let length = completedAhead.removeValue(forKey: confirmed) {
+                        confirmed += UInt64(length)
+                    }
                     if reachedEnd && inFlight == 0 { break }
                 }
             }
@@ -501,11 +553,17 @@ final class TransferEngine {
         do {
             let size = try await file.readAttributes().size ?? 0
             var nextOffset = startOffset
+            // Chunks arrive out of order but are written strictly in order, so the file on
+            // disk is always a complete prefix and can be resumed from its size.
+            var written = startOffset
+            var arrived: [UInt64: ByteBuffer] = [:]
+            try handle.seek(toOffset: startOffset)
             let transfer = self.transfer
             try await withThrowingTaskGroup(of: (UInt64, ByteBuffer).self) { group in
                 var inFlight = 0
                 while true {
-                    while nextOffset < size && inFlight < Self.window {
+                    // Also bounded by what is written, so buffered chunks stay within one window.
+                    while nextOffset < size && inFlight < Self.window && nextOffset < written + Self.resumeBackoff {
                         try Task.checkCancellation()
                         let offset = nextOffset
                         let length = UInt32(min(UInt64(Self.chunkSize), size - offset))
@@ -516,16 +574,20 @@ final class TransferEngine {
                         }
                     }
                     guard let chunk = try await group.next() else { break }
-                    let (offset, buffer) = chunk
                     inFlight -= 1
-                    try handle.seek(toOffset: offset)
-                    try handle.write(contentsOf: Data(buffer.readableBytesView))
-                    transfer.bytesDone += Int64(buffer.readableBytes)
+                    arrived[chunk.0] = chunk.1
+                    while let buffer = arrived.removeValue(forKey: written) {
+                        try handle.write(contentsOf: Data(buffer.readableBytesView))
+                        written += UInt64(buffer.readableBytes)
+                        transfer.bytesDone += Int64(buffer.readableBytes)
+                        // A short read means the file shrank; stop at what we have.
+                        if buffer.readableBytes == 0 { break }
+                    }
                     if nextOffset >= size && inFlight == 0 { break }
                 }
             }
             // Files that grew after we read their size (logs, etc.): read the rest sequentially.
-            var tailOffset = max(size, startOffset)
+            var tailOffset = written
             while true {
                 try Task.checkCancellation()
                 let buffer = try await file.read(from: tailOffset, length: UInt32(Self.chunkSize))

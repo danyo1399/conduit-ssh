@@ -61,6 +61,8 @@ final class Transfer: ObservableObject, Identifiable {
         case running
         /// Paused on a "file already exists" question.
         case waitingForDecision
+        /// Stopped by the user; Resume continues from where it stopped.
+        case paused
         case completed
         /// Folder transfer finished, but some items failed. See `failedItems`.
         case completedWithErrors
@@ -86,6 +88,10 @@ final class Transfer: ObservableObject, Identifiable {
             case .completedWithErrors, .cancelled, .failed: return true
             default: return false
             }
+        }
+
+        var canPause: Bool {
+            self == .queued || isActive
         }
 
         var isFailure: Bool {
@@ -150,6 +156,8 @@ final class Transfer: ObservableObject, Identifiable {
     /// When retrying a folder that completed with errors, only these items are redone.
     var retryOnly: Set<String>?
     var task: Task<Void, Never>?
+    /// Set when the user pauses a running transfer, so stopping it ends as paused, not cancelled.
+    var pauseRequested = false
     fileprivate var restoring = false
 
     // Speed is measured over the bytes actually sent in the current run.
@@ -234,6 +242,7 @@ final class Transfer: ObservableObject, Identifiable {
     func beginRun() {
         attempt += 1
         wasInterrupted = false
+        pauseRequested = false
         state = .preparing
         bytesTotal = 0
         bytesDone = 0
@@ -256,10 +265,10 @@ final class Transfer: ObservableObject, Identifiable {
     /// Prepares a finished transfer to run again. After a partial failure only the
     /// failed items are redone; files already present are resumed rather than re-sent.
     func prepareForRetry() {
+        // After a partial failure only the failed items are redone. Otherwise keep any
+        // earlier subset, e.g. a retry of failed items that was itself paused or stopped.
         if state == .completedWithErrors {
             retryOnly = Set(failedItems.map(\.relativePath))
-        } else {
-            retryOnly = nil
         }
         // Retrying continues where it stopped. "Rename" would duplicate files that were
         // already copied on the first attempt, so it is replaced by resume as well.
@@ -277,7 +286,7 @@ extension Transfer {
     /// What is written to transfers.json.
     struct Record: Codable {
         enum SavedState: String, Codable {
-            case queued, interrupted, completed, completedWithErrors, cancelled, failed
+            case queued, interrupted, paused, completed, completedWithErrors, cancelled, failed
         }
 
         var id: UUID
@@ -305,6 +314,7 @@ extension Transfer {
         var message: String?
         switch state {
         case .queued: saved = .queued
+        case .paused: saved = .paused
         case .preparing, .running, .waitingForDecision: saved = .interrupted
         case .completed: saved = .completed
         case .completedWithErrors: saved = .completedWithErrors
@@ -405,6 +415,8 @@ extension Transfer {
                 }
                 setRestoredState(.queued)
             }
+        case .paused:
+            setRestoredState(accessError.map { .failed($0) } ?? .paused)
         case .completed: setRestoredState(.completed)
         case .completedWithErrors: setRestoredState(.completedWithErrors)
         case .cancelled: setRestoredState(.cancelled)

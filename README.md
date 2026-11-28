@@ -22,7 +22,8 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - clear status per transfer: queued, preparing, running (progress, speed, time left, file count), completed, *completed with errors*, cancelled, failed
   - **Retry** on any failed or cancelled transfer, plus **Retry Failed** for all of them. Retrying resumes: complete files are skipped and partial ones continue
   - a folder transfer keeps going when one file fails and ends as *Completed with N errors*, listing the failed files with reasons. Retry redoes only those
-  - **resume** for interrupted downloads (from the `.download` partial file) and uploads (writing from the size already on the server)
+  - **pause and resume**: Pause any queued or running transfer (or Pause All / Resume All). Resume continues from where it stopped, also after the app restarts; paused transfers stay paused until you resume them
+  - **safe resume** for interrupted downloads and uploads. Downloads are written strictly in order to `<name>.download`, so the partial file is always a clean prefix. Uploads go to a hidden `.<name>.conduit-part` on the server and are renamed into place only when complete, so a half-uploaded file never appears under its real name. Resuming an upload rewrites the last 512 KB, the most that can be unconfirmed while chunks are in flight
   - a "file already exists" dialog offering Overwrite, Resume, Rename (keep both) or Skip, with an option to apply the same answer to the rest of that transfer. A default for uploads and downloads can be set in Settings → Transfers
   - transfers queued while a connection is down start when it reconnects. If a connection drops, its running transfers fail and can be retried after reconnecting
   - the queue is saved to disk on every change and when the app quits, so it survives a quit or a crash. On the next launch, transfers that were running or queued come back as *Interrupted* and resume automatically once you connect to their server. Finished ones stay in the list as history until cleared. Files you picked are reopened through security-scoped bookmarks
@@ -98,7 +99,8 @@ These come from the SSH library and are worth knowing before you rely on the app
 - No ssh-agent, `~/.ssh/config` import or X11 forwarding yet. Jump hosts must be saved connections; one-off `user@host` jump specs aren't supported.
 - Remote forwards need an explicit port (not 0), and the server must allow them (`AllowTcpForwarding`, and `GatewayPorts` for non-loopback binds).
 - Files cannot be dragged out of the browser into Finder; use Download.
-- An interrupted download leaves a `<name>.download` file next to its destination; Retry (or a restored queue) continues from it. If you never retry, delete it by hand.
+- An interrupted download leaves a `<name>.download` file next to its destination, and an interrupted upload leaves a hidden `.<name>.conduit-part` file on the server. Resume, Retry or a restored queue continues from them; if you never resume, delete them by hand.
+- Replacing an existing file on upload deletes the old file just before the new one is renamed into place (SFTP v3 rename cannot overwrite), so there is a brief moment where neither exists.
 - Resume trusts that the existing file is an earlier copy of the same file; it does not compare contents.
 
 ## Ideas for next steps

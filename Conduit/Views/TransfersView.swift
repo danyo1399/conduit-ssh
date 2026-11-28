@@ -15,7 +15,7 @@ struct TransfersListView: View {
         func matches(_ transfer: Transfer) -> Bool {
             switch self {
             case .all: return true
-            case .active: return transfer.state == .queued || transfer.state.isActive
+            case .active: return transfer.state == .queued || transfer.state == .paused || transfer.state.isActive
             case .failed: return transfer.state.isFailure || transfer.state == .cancelled
             case .completed: return transfer.state == .completed
             }
@@ -87,6 +87,16 @@ struct TransfersListView: View {
                     for transfer in scoped where transfer.state.canRetry && transfer.state != .cancelled {
                         queue.retry(transfer)
                     }
+                }
+            }
+            if scoped.contains(where: { $0.state.canPause }) {
+                Button("Pause All") {
+                    queue.pauseAll(connectionID: connectionID)
+                }
+            }
+            if scoped.contains(where: { $0.state == .paused }) {
+                Button("Resume All") {
+                    queue.resumeAll(connectionID: connectionID)
                 }
             }
             if scoped.contains(where: { $0.state == .queued || $0.state.isActive }) {
@@ -202,7 +212,7 @@ private struct TransferRow: View {
                         .monospacedDigit()
                 }
 
-                if transfer.state == .running || transfer.state == .preparing {
+                if transfer.state == .running || transfer.state == .preparing || transfer.state == .paused {
                     ProgressView(value: transfer.state == .preparing ? nil : transfer.fraction)
                         .progressViewStyle(.linear)
                 }
@@ -267,6 +277,8 @@ private struct TransferRow: View {
                 .foregroundStyle(Color.accentColor)
         case .waitingForDecision:
             Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+        case .paused:
+            Image(systemName: "pause.circle.fill").foregroundStyle(Color.accentColor)
         case .completed:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         case .completedWithErrors:
@@ -297,7 +309,25 @@ private struct TransferRow: View {
                       ? "Retry the failed items"
                       : "Retry, continuing from where it stopped")
             }
-            if transfer.state == .queued || transfer.state.isActive {
+            if transfer.state.canPause {
+                Button {
+                    queue.pause(transfer)
+                } label: {
+                    Image(systemName: "pause.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Pause. Resume continues from here")
+            }
+            if transfer.state == .paused {
+                Button {
+                    queue.resume(transfer)
+                } label: {
+                    Label("Resume", systemImage: "play.fill")
+                }
+                .controlSize(.small)
+                .help("Continue from where it was paused")
+            }
+            if transfer.state == .queued || transfer.state == .paused || transfer.state.isActive {
                 Button {
                     queue.cancel(transfer)
                 } label: {
@@ -333,10 +363,16 @@ private struct TransferRow: View {
         if transfer.state.canRetry {
             Button("Retry") { queue.retry(transfer) }
         }
-        if transfer.state == .queued {
+        if transfer.state.canPause {
+            Button("Pause") { queue.pause(transfer) }
+        }
+        if transfer.state == .paused {
+            Button("Resume") { queue.resume(transfer) }
+        }
+        if transfer.state == .queued || transfer.state == .paused {
             Button("Move to Top") { queue.moveToTop(transfer) }
         }
-        if transfer.state == .queued || transfer.state.isActive {
+        if transfer.state == .queued || transfer.state == .paused || transfer.state.isActive {
             Button("Cancel") { queue.cancel(transfer) }
         }
         Divider()
@@ -372,7 +408,7 @@ private struct TransferRow: View {
     private var sizeText: String {
         let total = ByteCountFormatter.string(fromByteCount: transfer.bytesTotal, countStyle: .file)
         switch transfer.state {
-        case .running, .waitingForDecision:
+        case .running, .waitingForDecision, .paused:
             let done = ByteCountFormatter.string(fromByteCount: transfer.bytesDone, countStyle: .file)
             return "\(done) of \(total)"
         case .completed, .completedWithErrors:
@@ -412,6 +448,9 @@ private struct TransferRow: View {
             return parts.isEmpty ? route : parts.joined(separator: " · ")
         case .waitingForDecision:
             return "Waiting for you to decide what to do with an existing file"
+        case .paused:
+            let percent = transfer.bytesTotal > 0 ? " at \(Int(transfer.fraction * 100))%" : ""
+            return "Paused\(percent) · Resume continues from here"
         case .completed:
             return "Completed · " + filesSummary + route
         case .completedWithErrors:

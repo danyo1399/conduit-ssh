@@ -179,8 +179,40 @@ final class TransferQueue: ObservableObject {
 
     // MARK: Controls
 
-    func cancel(_ transfer: Transfer) {
+    /// Stops a queued or running transfer, keeping what was copied so far.
+    func pause(_ transfer: Transfer) {
         if transfer.state == .queued {
+            transfer.state = .paused
+        } else if transfer.state.isActive {
+            transfer.pauseRequested = true
+            transfer.task?.cancel()
+            answerConflicts(for: transfer.id, with: nil)
+        }
+        schedule()
+    }
+
+    /// Puts a paused transfer back in the queue; it continues from where it stopped.
+    func resume(_ transfer: Transfer) {
+        guard transfer.state == .paused else { return }
+        transfer.prepareForRetry()
+        schedule()
+    }
+
+    func pauseAll(connectionID: UUID? = nil) {
+        for transfer in transfers where (connectionID == nil || transfer.connectionID == connectionID) && transfer.state.canPause {
+            pause(transfer)
+        }
+    }
+
+    func resumeAll(connectionID: UUID? = nil) {
+        for transfer in transfers where (connectionID == nil || transfer.connectionID == connectionID) && transfer.state == .paused {
+            transfer.prepareForRetry()
+        }
+        schedule()
+    }
+
+    func cancel(_ transfer: Transfer) {
+        if transfer.state == .queued || transfer.state == .paused {
             transfer.state = .cancelled
         } else if transfer.state.isActive {
             transfer.task?.cancel()
