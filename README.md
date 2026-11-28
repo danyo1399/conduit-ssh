@@ -14,6 +14,8 @@ A native macOS SSH client written in SwiftUI. It combines a terminal, port forwa
   - browse with back, forward, up, breadcrumbs and a typed path; filter; show hidden files
   - upload by drag-and-drop from Finder or with the Upload button (files and whole folders)
   - download files and folders to any folder (Downloads by default)
+  - **drag to download**: drag one or more files and folders from the browser onto a folder in Finder (or the Desktop, or a Finder sidebar item) and they are added to the transfer queue, downloading into that folder. In the sandbox, the drop grants access to that folder; if it ever doesn't, Conduit asks you to confirm the folder in an open panel. Dragging into an app that wants the file right away (Mail, Messages) also works: the app gets the file when its download finishes
+  - drop files from Finder onto a folder row to upload into that folder
   - new folder or file, rename, delete (recursive), chmod editor, copy path
   - double-click a folder to open it, or a file to download it
 - **Transfer queue**, like Cyberduck's:
@@ -75,7 +77,8 @@ Conduit/
     Transfer.swift          One queued upload/download and its state
     TransferQueue.swift     App-wide queue: concurrency limit, retry, reorder, conflict questions
     TransferEngine.swift    Plans and runs a transfer: per-file errors, resume, pipelined SFTP I/O
-  Views/                    SwiftUI views
+    DragOutDownloads.swift  Rows dragged to Finder: file promises -> queued downloads into the drop folder
+  Views/                    SwiftUI views (the file list is an NSTableView: RemoteFileTable.swift)
 ```
 
 SSH is implemented in pure Swift on [Citadel](https://github.com/orlandos-nl/Citadel), which is built on SwiftNIO SSH. The app does not use the system `ssh` binary.

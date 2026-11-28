@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct FileBrowserView: View {
     @ObservedObject var model: FileBrowserModel
@@ -7,13 +6,11 @@ struct FileBrowserView: View {
     let connectionID: UUID
 
     @State private var selection = Set<RemoteFile.ID>()
-    @State private var sortOrder: [KeyPathComparator<RemoteFile>] = [KeyPathComparator(\.name)]
     @State private var pathField = ""
     @State private var isEditingPath = false
     @State private var namePrompt: NamePrompt?
     @State private var pendingDelete: [RemoteFile] = []
     @State private var permissionsTarget: RemoteFile?
-    @State private var isDropTargeted = false
     @State private var showTransfers = true
 
     var body: some View {
@@ -24,12 +21,6 @@ struct FileBrowserView: View {
                 fileTable
                 if model.isLoading && model.files.isEmpty {
                     ProgressView()
-                }
-                if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                        .padding(4)
-                        .allowsHitTesting(false)
                 }
             }
             if let message = model.errorMessage {
@@ -155,96 +146,58 @@ struct FileBrowserView: View {
         .help("Double-click to type a path")
     }
 
+    /// Drag rows to a Finder folder to download them there; drop Finder items on the
+    /// list (or on a folder row) to upload them.
     private var fileTable: some View {
-        Table(sortedFiles, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn("Name", value: \.name) { file in
-                HStack(spacing: 6) {
-                    Image(systemName: icon(for: file))
-                        .foregroundStyle(file.isDirectory ? Color.accentColor : .secondary)
-                        .frame(width: 16)
-                    Text(file.name)
-                        .lineLimit(1)
-                }
-            }
-            .width(min: 180, ideal: 320)
-
-            TableColumn("Size", value: \.sortSize) { file in
-                Text(file.sizeDescription)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            .width(min: 60, ideal: 80)
-
-            TableColumn("Modified", value: \.sortDate) { file in
-                if let date = file.modified {
-                    Text(date, format: .dateTime.year().month(.abbreviated).day().hour().minute())
-                        .foregroundStyle(.secondary)
+        RemoteFileTable(
+            files: model.files,
+            selection: $selection,
+            model: model,
+            menuItems: menuItems(for:),
+            onOpen: { targets in
+                if targets.count == 1, let file = targets.first, file.kind == .directory || file.kind == .symlink {
+                    Task { await model.open(file) }
                 } else {
-                    Text("--").foregroundStyle(.secondary)
+                    download(targets)
                 }
+            },
+            onUpload: { urls, folder in
+                Task { await model.upload(urls, into: folder) }
             }
-            .width(min: 120, ideal: 150)
-
-            TableColumn("Permissions") { file in
-                Text(file.permissionString)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            .width(min: 90, ideal: 100)
-
-            TableColumn("Owner") { file in
-                Text(file.owner ?? "")
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .width(min: 60, ideal: 110)
-        }
-        .contextMenu(forSelectionType: RemoteFile.ID.self) { ids in
-            contextMenu(for: files(for: ids))
-        } primaryAction: { ids in
-            let targets = files(for: ids)
-            if targets.count == 1, let file = targets.first, file.kind == .directory || file.kind == .symlink {
-                Task { await model.open(file) }
-            } else {
-                download(targets)
-            }
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            let fileURLs = urls.filter(\.isFileURL)
-            guard !fileURLs.isEmpty else { return false }
-            Task { await model.upload(fileURLs) }
-            return true
-        } isTargeted: { isDropTargeted = $0 }
+        )
     }
 
-    @ViewBuilder
-    private func contextMenu(for targets: [RemoteFile]) -> some View {
-        if targets.isEmpty {
-            Button("New Folder…") { namePrompt = .newFolder(model) }
-            Button("New File…") { namePrompt = .newFile(model) }
-            Button("Upload Files…", action: chooseUpload)
-            Divider()
-            Button("Refresh") { Task { await model.refresh() } }
-        } else {
-            if targets.count == 1, let file = targets.first, file.isDirectory || file.kind == .symlink {
-                Button("Open") { Task { await model.open(file) } }
-            }
-            Button("Download…") { download(targets) }
-            if targets.count == 1, let file = targets.first, file.isDirectory {
-                Button("Upload Into Folder…") { chooseUpload(into: file.path) }
-            }
-            Divider()
-            if targets.count == 1, let file = targets.first {
-                Button("Rename…") { namePrompt = .rename(model, file) }
-                Button("Permissions…") { permissionsTarget = file }
-            }
-            Button("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(targets.map(\.path).joined(separator: "\n"), forType: .string)
-            }
-            Divider()
-            Button("Delete…", role: .destructive) { pendingDelete = targets }
+    private func menuItems(for targets: [RemoteFile]) -> [FileMenuItem] {
+        guard !targets.isEmpty else {
+            return [
+                .action("New Folder…", { namePrompt = .newFolder(model) }),
+                .action("New File…", { namePrompt = .newFile(model) }),
+                .action("Upload Files…", { chooseUpload() }),
+                .separator,
+                .action("Refresh", { Task { await model.refresh() } }),
+            ]
         }
+        let single = targets.count == 1 ? targets[0] : nil
+        var items: [FileMenuItem] = []
+        if let file = single, file.isDirectory || file.kind == .symlink {
+            items.append(.action("Open", { Task { await model.open(file) } }))
+        }
+        items.append(.action("Download…", { download(targets) }))
+        if let file = single, file.isDirectory {
+            items.append(.action("Upload Into Folder…", { chooseUpload(into: file.path) }))
+        }
+        items.append(.separator)
+        if let file = single {
+            items.append(.action("Rename…", { namePrompt = .rename(model, file) }))
+            items.append(.action("Permissions…", { permissionsTarget = file }))
+        }
+        items.append(.action("Copy Path", {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(targets.map(\.path).joined(separator: "\n"), forType: .string)
+        }))
+        items.append(.separator)
+        items.append(.action("Delete…", { pendingDelete = targets }))
+        return items
     }
 
     private var statusBar: some View {
@@ -290,12 +243,6 @@ struct FileBrowserView: View {
         return parts.isEmpty ? "Transfers" : parts.joined(separator: " · ")
     }
 
-    private var sortedFiles: [RemoteFile] {
-        let sorted = model.files.sorted(using: sortOrder)
-        // Folders first, like Finder's "Keep folders on top".
-        return sorted.filter(\.isDirectory) + sorted.filter { !$0.isDirectory }
-    }
-
     private var selectedFiles: [RemoteFile] {
         files(for: selection)
     }
@@ -306,23 +253,6 @@ struct FileBrowserView: View {
 
     private var deleteTitle: String {
         pendingDelete.count == 1 ? "Delete \"\(pendingDelete[0].name)\"?" : "Delete \(pendingDelete.count) items?"
-    }
-
-    private func icon(for file: RemoteFile) -> String {
-        switch file.kind {
-        case .directory: return "folder.fill"
-        case .symlink: return "arrow.turn.up.right"
-        case .other: return "questionmark.square"
-        case .file:
-            let ext = (file.name as NSString).pathExtension.lowercased()
-            switch ext {
-            case "png", "jpg", "jpeg", "gif", "webp", "heic", "svg": return "photo"
-            case "zip", "gz", "tgz", "bz2", "xz", "tar", "7z": return "doc.zipper"
-            case "sh", "py", "rb", "js", "ts", "go", "rs", "swift", "c", "h", "java", "php": return "chevron.left.forwardslash.chevron.right"
-            case "log", "txt", "md", "conf", "cfg", "ini", "yml", "yaml", "json", "xml", "toml": return "doc.text"
-            default: return "doc"
-            }
-        }
     }
 
     private func chooseUpload() {

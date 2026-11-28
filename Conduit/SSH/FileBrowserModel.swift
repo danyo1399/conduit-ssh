@@ -204,8 +204,14 @@ final class FileBrowserModel: ObservableObject {
 
     /// Adds downloads to the shared transfer queue.
     func download(_ targets: [RemoteFile], to directory: URL) async {
-        guard !targets.isEmpty else { return }
-        TransferQueue.shared.enqueueDownloads(targets, to: directory, session: session)
+        queueDownloads(targets, to: directory)
+    }
+
+    /// Adds downloads to the shared transfer queue and returns the new transfers.
+    @discardableResult
+    func queueDownloads(_ targets: [RemoteFile], to directory: URL) -> [Transfer] {
+        guard !targets.isEmpty else { return [] }
+        return TransferQueue.shared.enqueueDownloads(targets, to: directory, session: session)
     }
 
     /// Refreshes the listing when an upload landed in the folder being shown.

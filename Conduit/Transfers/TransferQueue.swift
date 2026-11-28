@@ -117,7 +117,9 @@ final class TransferQueue: ObservableObject {
         scheduleSave()
     }
 
-    func enqueueDownloads(_ files: [RemoteFile], to localDirectory: URL, session: SSHSession) {
+    @discardableResult
+    func enqueueDownloads(_ files: [RemoteFile], to localDirectory: URL, session: SSHSession) -> [Transfer] {
+        var added: [Transfer] = []
         for file in files where file.kind == .file || file.kind == .directory || file.kind == .symlink {
             let transfer = Transfer(
                 direction: .download,
@@ -127,9 +129,11 @@ final class TransferQueue: ObservableObject {
                 session: session
             )
             transfers.append(transfer)
+            added.append(transfer)
         }
         schedule()
         scheduleSave()
+        return added
     }
 
     // MARK: Counts
